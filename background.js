@@ -1,54 +1,58 @@
 // background.js - Service Worker
 
-const DEFAULT_STORAGE_DATA = () => ({
-  settings: {},
-  engines: [
-    { id: 'baidu', name: 'Baidu', url: 'https://www.baidu.com/s?wd=%s', icon: '' },
-    { id: 'bing', name: 'Bing', url: 'https://www.bing.com/search?q=%s', icon: '' },
-    { id: 'google', name: 'Google', url: 'https://www.google.com/search?q=%s', icon: '' }
-  ],
-  categories: [
-    { id: 'c_sys', name: '系统', icon: '<svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="12" r="10"/></svg>' }
-  ],
-  shortcuts: [],
-  _savedAt: 0
-});
+// 串行化对 pending 快捷方式队列的读写，避免并发写入竞态且不覆写完整配置
+let storageOpQueue = Promise.resolve();
+function enqueueStorageOp(fn) {
+  const next = storageOpQueue.then(fn, fn);
+  storageOpQueue = next.catch(() => {});
+  return next;
+}
 
-// 监听来自 popup 的消息
+// 监听来自 popup / 新标签页的消息
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.action === 'addShortcut' && message.shortcut) {
-    // 广播给所有 NueTab 标签页
-    chrome.tabs.query({ url: chrome.runtime.getURL('nuetab.html') }, (tabs) => {
-      tabs.forEach(tab => {
-        const p = chrome.tabs.sendMessage(tab.id, {
-          action: 'addShortcut',
-          shortcut: message.shortcut,
-          location: message.location
-        });
-        if (p && p.catch) p.catch(() => {});
+  if (message.action === 'addShortcut' && message.shortcut && message.shortcut.url) {
+    enqueueStorageOp(() => new Promise((resolve) => {
+      chrome.storage.local.get(['nuetab_pending_shortcuts'], (result) => {
+        const pending = Array.isArray(result.nuetab_pending_shortcuts) ? result.nuetab_pending_shortcuts : [];
+        if (!pending.some(s => s && s.url === message.shortcut.url)) {
+          pending.push(message.shortcut);
+          chrome.storage.local.set({ nuetab_pending_shortcuts: pending }, resolve);
+        } else {
+          resolve();
+        }
       });
+    })).then(() => {
+      // 广播给所有已打开的 NueTab 标签页，由页面合并进完整数据后确认消费
+      chrome.tabs.query({ url: chrome.runtime.getURL('nuetab.html') }, (tabs) => {
+        tabs.forEach(tab => {
+          const p = chrome.tabs.sendMessage(tab.id, {
+            action: 'addShortcut',
+            shortcut: message.shortcut,
+            location: message.location
+          });
+          if (p && p.catch) p.catch(() => {});
+        });
+      });
+      sendResponse({ success: true });
     });
-
-    // 写入 chrome.storage（保留完整数据结构，新标签页启动时会按时间戳同步）
-    chrome.storage.local.get(['nuetab_ult_data'], (result) => {
-      let data;
-      try {
-        data = result.nuetab_ult_data ? JSON.parse(result.nuetab_ult_data) : null;
-      } catch (e) { data = null; }
-      if (!data || typeof data !== 'object' || !Array.isArray(data.shortcuts)) data = DEFAULT_STORAGE_DATA();
-      if (!Array.isArray(data.categories) || !data.categories.length) data.categories = DEFAULT_STORAGE_DATA().categories;
-      if (!Array.isArray(data.engines) || !data.engines.length) data.engines = DEFAULT_STORAGE_DATA().engines;
-      if (!data.settings || typeof data.settings !== 'object') data.settings = {};
-
-      const exists = data.shortcuts.some(s => s && s.url === message.shortcut.url);
-      if (!exists) {
-        data.shortcuts.push(message.shortcut);
-        data._savedAt = Date.now();
-        chrome.storage.local.set({ nuetab_ult_data: JSON.stringify(data) });
-      }
-    });
-
-    sendResponse({ success: true });
+    return true;
   }
+
+  if (message.action === 'ackPendingShortcuts' && Array.isArray(message.urls)) {
+    const ackSet = new Set(message.urls);
+    enqueueStorageOp(() => new Promise((resolve) => {
+      chrome.storage.local.get(['nuetab_pending_shortcuts'], (result) => {
+        const pending = Array.isArray(result.nuetab_pending_shortcuts) ? result.nuetab_pending_shortcuts : [];
+        const remaining = pending.filter(s => s && !ackSet.has(s.url));
+        if (remaining.length !== pending.length) {
+          chrome.storage.local.set({ nuetab_pending_shortcuts: remaining }, resolve);
+        } else {
+          resolve();
+        }
+      });
+    })).then(() => sendResponse({ success: true }));
+    return true;
+  }
+
   return true;
 });

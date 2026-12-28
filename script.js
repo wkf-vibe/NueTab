@@ -150,7 +150,9 @@ class NueTab {
             const raw = localStorage.getItem('nuetab_ult_data');
             if (raw) loaded = JSON.parse(raw);
         } catch (e) { loaded = null; }
-        this.data = this.normalizeData(loaded) || JSON.parse(JSON.stringify(DEFAULT_DATA));
+        const normalized = this.normalizeData(loaded);
+        this._hasLocalData = Boolean(normalized);
+        this.data = normalized || JSON.parse(JSON.stringify(DEFAULT_DATA));
     }
     async init() {
         this.renderLayout();
@@ -158,29 +160,68 @@ class NueTab {
         this.setupEvents();
         this.syncFromStorage();
     }
-    save() { this.data._savedAt = Date.now(); const json = JSON.stringify(this.data); localStorage.setItem('nuetab_ult_data', json); if(typeof chrome!=='undefined'&&chrome.storage) chrome.storage.local.set({nuetab_ult_data: json}); }
-    // 从 chrome.storage 同步数据：popup 添加的快捷方式由 background 写入 storage，
-    // 若 storage 中数据更新（时间戳更大）则采用，避免 localStorage 为空时丢失数据
+    save() { this._hasLocalData = true; this.data._savedAt = Date.now(); const json = JSON.stringify(this.data); localStorage.setItem('nuetab_ult_data', json); if(typeof chrome!=='undefined'&&chrome.storage) chrome.storage.local.set({nuetab_ult_data: json}); }
+    addIncomingShortcut(shortcut) {
+        const merged = this.normalizeData({ categories: this.data.categories, shortcuts: [shortcut] });
+        const newItem = merged && merged.shortcuts[0];
+        if (!newItem) return null;
+        if (this.data.categories.length && !this.data.categories.some(c => c.id === newItem.cat)) {
+            newItem.cat = this.data.categories[0].id;
+        }
+        if (this.data.shortcuts.some(s => s.url === newItem.url)) return { duplicate: true, item: newItem };
+        this.data.shortcuts.push(newItem);
+        return { duplicate: false, item: newItem };
+    }
+    // 从 chrome.storage 同步数据：支持旧版无时间戳备份迁移，并合并 popup 待处理的快捷方式队列
     syncFromStorage() {
         if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
-        chrome.storage.local.get(['nuetab_ult_data'], (result) => {
+        chrome.storage.local.get(['nuetab_ult_data', 'nuetab_pending_shortcuts'], (result) => {
             try {
-                if (!result || !result.nuetab_ult_data) {
-                    // storage 为空：将当前本地数据写入，作为 popup 添加的数据源
-                    if (this.data._savedAt) this.save();
-                    return;
-                }
-                const stored = JSON.parse(result.nuetab_ult_data);
-                const storedTs = (stored && typeof stored._savedAt === 'number') ? stored._savedAt : 0;
-                if (storedTs > (this.data._savedAt || 0)) {
-                    const merged = this.normalizeData(stored);
-                    if (merged) {
-                        merged._savedAt = storedTs;
-                        this.data = merged;
-                        if (!this.data.categories.some(c => c.id === this.state.catFilter)) this.state.catFilter = this.data.categories[0].id;
-                        this.renderLayout();
-                        this.applyTheme();
+                let dataChanged = false;
+                let needSave = false;
+                if (result && result.nuetab_ult_data) {
+                    const stored = JSON.parse(result.nuetab_ult_data);
+                    const storedTs = (stored && typeof stored._savedAt === 'number') ? stored._savedAt : 0;
+                    const shouldAdopt = (storedTs > (this.data._savedAt || 0)) || (!this._hasLocalData && storedTs === 0);
+                    if (shouldAdopt) {
+                        const merged = this.normalizeData(stored);
+                        if (merged) {
+                            merged._savedAt = storedTs;
+                            this.data = merged;
+                            this._hasLocalData = true;
+                            if (!this.data.categories.some(c => c.id === this.state.catFilter)) this.state.catFilter = this.data.categories[0].id;
+                            dataChanged = true;
+                            if (storedTs === 0) needSave = true;
+                        }
                     }
+                } else if (this._hasLocalData) {
+                    needSave = true;
+                }
+
+                const pending = Array.isArray(result && result.nuetab_pending_shortcuts) ? result.nuetab_pending_shortcuts : [];
+                if (pending.length) {
+                    const ackUrls = [];
+                    pending.forEach(item => {
+                        if (!item || !item.url) return;
+                        const res = this.addIncomingShortcut(item);
+                        if (res) {
+                            ackUrls.push(res.item.url);
+                            if (!res.duplicate) {
+                                dataChanged = true;
+                                needSave = true;
+                            }
+                        }
+                    });
+                    if (ackUrls.length && chrome.runtime && chrome.runtime.sendMessage) {
+                        const p = chrome.runtime.sendMessage({ action: 'ackPendingShortcuts', urls: ackUrls });
+                        if (p && p.catch) p.catch(() => {});
+                    }
+                }
+
+                if (needSave) this.save();
+                if (dataChanged) {
+                    this.renderLayout();
+                    this.applyTheme();
                 }
             } catch (e) { console.error('sync storage failed:', e); }
         });
@@ -266,8 +307,7 @@ class NueTab {
             el.className = 'shortcut-item'; el.draggable = true; el.dataset.id = item.id;
             let iconHtml = '';
             if (item.icon && item.icon.startsWith('<svg')) {
-                let svgContent = sanitizeSvg(item.icon);
-                if(item.iconColor) svgContent = svgContent.replace('<svg', `<svg style="fill:${item.iconColor}; stroke:${item.iconColor}"`);
+                const svgContent = sanitizeSvg(item.icon);
                 iconHtml = `<div class="icon-box">${svgContent}</div>`;
             } else {
                 const letter = item.name ? item.name[0].toUpperCase() : '?';
@@ -278,6 +318,7 @@ class NueTab {
             if(svgEl) {
                 const size = item.svgSize || 60; 
                 svgEl.style.width = size + '%'; svgEl.style.height = size + '%';
+                if (item.iconColor) { svgEl.style.fill = item.iconColor; svgEl.style.stroke = item.iconColor; }
             }
             if(!item.icon || !item.icon.startsWith('<svg')) {
                 const img = el.querySelector('img'); const letter = el.querySelector('.icon-letter');
@@ -392,9 +433,13 @@ class NueTab {
             a.onclick = () => this.handleShortcutClick(item);
             let iconHtml = `<img alt="" style="display:none">`;
             if(item.icon && item.icon.startsWith('<svg')) {
-                let svg = sanitizeSvg(item.icon); if(item.iconColor) svg = svg.replace('<svg', `<svg style="fill:${item.iconColor}"`); iconHtml = svg;
+                iconHtml = sanitizeSvg(item.icon);
             }
             a.innerHTML = `${iconHtml} <span>${escapeHtml(item.name)}</span>`;
+            if (item.icon && item.icon.startsWith('<svg') && item.iconColor) {
+                const svgEl = a.querySelector('svg');
+                if (svgEl) svgEl.style.fill = item.iconColor;
+            }
             if(!item.icon || !item.icon.startsWith('<svg')) {
                 const img = a.querySelector('img'); const url = item.icon || this.getIconUrl(item.url);
                 if(url) assetManager.loadImg(img, url);
@@ -714,8 +759,11 @@ class NueTab {
             reader.onload = (ev) => {
                 try {
                     const imported = JSON.parse(ev.target.result);
+                    if (!imported || typeof imported !== 'object' || Array.isArray(imported) || !Array.isArray(imported.shortcuts) || !imported.settings || typeof imported.settings !== 'object' || Array.isArray(imported.settings)) {
+                        alert('无效的配置文件'); return;
+                    }
                     const data = this.normalizeData(imported);
-                    if (!data || !Array.isArray(data.shortcuts)) { alert('无效的配置文件'); return; }
+                    if (!data) { alert('无效的配置文件'); return; }
                     this.data = data;
                     this.save(); location.reload();
                 } catch(err) { alert('配置文件解析失败'); }
@@ -724,54 +772,7 @@ class NueTab {
             e.target.value = '';
         };
 
-        /* -----------------------------------------------------
-           FIXED SEARCH SUGGESTIONS: Extract only the 's' array
-           ----------------------------------------------------- */
-        const inp = document.getElementById('search-input');
-        if(inp) {
-            let timer;
-            inp.addEventListener('input', () => {
-                if(!this.data.settings.searchSuggestions) return; 
-                clearTimeout(timer);
-                timer = setTimeout(() => {
-                    const val = inp.value;
-                    if(!val) return document.getElementById('suggestions-box').classList.remove('active');
-                    const curr = this.data.engines.find(x => x.id === this.data.settings.currEngine);
-                    const engineId = curr ? curr.id : (this.data.engines[0]?.id || 'baidu');
-                    this.fetchSuggestions(engineId, val)
-                        .then(list => { if (list && list.length) this.sugg({ s: list }); })
-                        .catch(() => {});
-                }, 200);
-            });
-            inp.addEventListener('keydown', e => {
-                const box = document.getElementById('suggestions-box');
-                const items = box ? box.querySelectorAll('.suggestion-item') : [];
-                if(e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    if(!items.length) return;
-                    if(this.state.suggIndex === -1) this.state._origInput = inp.value;
-                    this.state.suggIndex = Math.min(this.state.suggIndex + 1, items.length - 1);
-                    this.highlightSugg(items);
-                } else if(e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    if(!items.length) return;
-                    this.state.suggIndex = Math.max(this.state.suggIndex - 1, -1);
-                    this.highlightSugg(items);
-                } else if(e.key === 'Enter') {
-                    if(this.state.suggIndex >= 0 && items[this.state.suggIndex]) {
-                        items[this.state.suggIndex].click();
-                    } else {
-                        const eng = this.data.engines.find(x => x.id === this.data.settings.currEngine);
-                        window.open(eng.url.replace('%s', encodeURIComponent(inp.value)), this.data.settings.linkTarget || '_self');
-                    }
-                    box?.classList.remove('active');
-                    this.state.suggIndex = -1;
-                } else if(e.key === 'Escape') {
-                    box?.classList.remove('active');
-                    this.state.suggIndex = -1;
-                }
-            });
-        }
+        this.bindSearchInput();
 
         window.addEventListener('wheel', e => {
             if(this.data.settings.navMode !== 'scroll') return;
@@ -799,7 +800,55 @@ class NueTab {
             btn.onclick = (e) => { e.stopPropagation(); document.getElementById('suggestions-box')?.classList.remove('active'); document.getElementById('engine-drop').classList.toggle('show'); };
             btn.oncontextmenu = (e) => { e.preventDefault(); this.openEngineEdit(this.data.settings.currEngine); };
         }
+        this.bindSearchInput();
         this.updateEngineIcon(); this.renderEngineDrop();
+    }
+    bindSearchInput() {
+        const inp = document.getElementById('search-input');
+        if (!inp || inp.dataset.searchBound) return;
+        inp.dataset.searchBound = '1';
+        let timer;
+        inp.addEventListener('input', () => {
+            if (!this.data.settings.searchSuggestions) return;
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const val = inp.value;
+                if (!val) return document.getElementById('suggestions-box')?.classList.remove('active');
+                const curr = this.data.engines.find(x => x.id === this.data.settings.currEngine);
+                const engineId = curr ? curr.id : (this.data.engines[0]?.id || 'baidu');
+                this.fetchSuggestions(engineId, val)
+                    .then(list => { if (list && list.length) this.sugg({ s: list }); })
+                    .catch(() => {});
+            }, 200);
+        });
+        inp.addEventListener('keydown', e => {
+            const box = document.getElementById('suggestions-box');
+            const items = box ? box.querySelectorAll('.suggestion-item') : [];
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (!items.length) return;
+                if (this.state.suggIndex === -1) this.state._origInput = inp.value;
+                this.state.suggIndex = Math.min(this.state.suggIndex + 1, items.length - 1);
+                this.highlightSugg(items);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (!items.length) return;
+                this.state.suggIndex = Math.max(this.state.suggIndex - 1, -1);
+                this.highlightSugg(items);
+            } else if (e.key === 'Enter') {
+                if (this.state.suggIndex >= 0 && items[this.state.suggIndex]) {
+                    items[this.state.suggIndex].click();
+                } else {
+                    const eng = this.data.engines.find(x => x.id === this.data.settings.currEngine) || this.data.engines[0];
+                    if (eng) window.open(eng.url.replace('%s', encodeURIComponent(inp.value)), this.data.settings.linkTarget || '_self');
+                }
+                box?.classList.remove('active');
+                this.state.suggIndex = -1;
+            } else if (e.key === 'Escape') {
+                box?.classList.remove('active');
+                this.state.suggIndex = -1;
+            }
+        });
     }
     updateEngineIcon() {
         const eng = this.data.engines.find(e => e.id === this.data.settings.currEngine) || this.data.engines[0];
@@ -969,15 +1018,12 @@ class NueTab {
         this.save(); document.getElementById('modal-cat-edit').classList.remove('active'); this.renderCatList(); document.getElementById('modal-cats').classList.add('active'); this.renderExtendedTabs();
     }
     delCat(i) {
+        if (this.data.categories.length <= 1) { alert('至少保留一个分类'); return; }
         if(!confirm('删除此分类?')) return;
         const removed = this.data.categories.splice(i, 1)[0];
-        const fallback = this.data.categories[0]?.id;
-        if (fallback) {
-            this.data.shortcuts.forEach(s => { if (s.cat === removed.id) s.cat = fallback; });
-        } else {
-            this.data.shortcuts = this.data.shortcuts.filter(s => s.cat !== removed.id);
-        }
-        if (this.state.catFilter === removed.id) this.state.catFilter = fallback || 'all';
+        const fallback = this.data.categories[0].id;
+        this.data.shortcuts.forEach(s => { if (s.cat === removed.id) s.cat = fallback; });
+        if (this.state.catFilter === removed.id) this.state.catFilter = fallback;
         this.save(); this.renderCatList(); this.renderExtendedTabs(); this.renderShortcuts();
     }
     openEngineEdit(id) {
@@ -1014,17 +1060,11 @@ window.app = new NueTab();
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === 'addShortcut' && message.shortcut) {
-      // 走 normalizeData 校验清洗数据，并按当前分类列表校验 cat
-      const merged = window.app.normalizeData({ categories: window.app.data.categories, shortcuts: [message.shortcut] });
-      const newItem = merged && merged.shortcuts[0];
-      if (!newItem) { sendResponse({ success: false, message: '无效数据' }); return true; }
-      if (window.app.data.categories.length && !window.app.data.categories.some(c => c.id === newItem.cat)) {
-        newItem.cat = window.app.data.categories[0].id;
-      }
-      // 检查是否已存在
-      const exists = window.app.data.shortcuts.some(s => s.url === newItem.url);
-      if (!exists) {
-        window.app.data.shortcuts.push(newItem);
+      const res = window.app.addIncomingShortcut(message.shortcut);
+      if (!res) { sendResponse({ success: false, message: '无效数据' }); return true; }
+      const ack = chrome.runtime.sendMessage({ action: 'ackPendingShortcuts', urls: [res.item.url] });
+      if (ack && ack.catch) ack.catch(() => {});
+      if (!res.duplicate) {
         window.app.save();
         window.app.renderShortcuts();
         window.app.renderExtendedList();
