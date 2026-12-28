@@ -3,7 +3,7 @@
 ![Version](https://img.shields.io/badge/version-1.2.1-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Chrome](https://img.shields.io/badge/Chrome-supported-brightgreen.svg)
-![Firefox](https://img.shields.io/badge/FireFox-supported-orange.svg)
+![Firefox](https://img.shields.io/badge/Firefox-supported-orange.svg)
 
 **NueTab** 是一款专注于美观、性能与高度可定制化的新标签页扩展，同时支持 Chrome 与 Firefox。它摒弃了繁杂的信息流，还原标签页最纯粹的导航功能，同时提供强大的个性化配置。
 

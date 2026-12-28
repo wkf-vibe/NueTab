@@ -6,7 +6,7 @@ function sanitizeSvg(svg) {
     if (!root || root.nodeName.toLowerCase() !== 'svg') return '';
     const allowedTags = new Set(['svg', 'g', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse', 'title']);
     const allowedAttrs = new Set(['viewbox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'd', 'cx', 'cy', 'r', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'height', 'transform', 'opacity', 'points', 'rx', 'ry', 'xmlns']);
-    const isSafeAttr = (name, value) => allowedAttrs.has(name.toLowerCase()) && !/javascript:|expression\s*\(/i.test(value);
+    const isSafeAttr = (name, value) => allowedAttrs.has(name.toLowerCase()) && !/javascript:|expression\s*\(|url\s*\(/i.test(value);
     Array.from(root.attributes).forEach(a => { if (!isSafeAttr(a.name, a.value)) root.removeAttribute(a.name); });
     const clean = (node) => {
         Array.from(node.children).forEach(child => {
@@ -647,8 +647,17 @@ class NueTab {
         document.querySelectorAll('.sidebar-item').forEach(item => { item.onclick = () => { const tabId = item.dataset.tab; this.openSettingsTab(tabId); }; });
 
         const bind = (id, prop) => { const el = document.getElementById(id); if(el) el.onchange = (e) => this.updateSetting(prop, e.target.value); };
-        let _debounce = null;
-        const bindInput = (id, prop) => { const el = document.getElementById(id); if(el) el.oninput = (e) => { const v = e.target.value; clearTimeout(_debounce); _debounce = setTimeout(() => this.updateSetting(prop, v), 150); } };
+        const bindInput = (id, prop) => {
+            const el = document.getElementById(id);
+            if (el) {
+                let timer = null;
+                el.oninput = (e) => {
+                    const v = e.target.value;
+                    clearTimeout(timer);
+                    timer = setTimeout(() => this.updateSetting(prop, v), 150);
+                };
+            }
+        };
         
         bind('link-target', 'linkTarget'); bind('nav-mode', 'navMode'); bind('header-align', 'headerAlign');
         bind('bg-type', 'bgType'); bind('bg-fit', 'bgFit'); bindInput('bg-blur', 'bgBlur');
@@ -1005,10 +1014,13 @@ window.app = new NueTab();
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === 'addShortcut' && message.shortcut) {
-      // 走 normalizeData 校验清洗数据
-      const merged = window.app.normalizeData({ shortcuts: [message.shortcut] });
+      // 走 normalizeData 校验清洗数据，并按当前分类列表校验 cat
+      const merged = window.app.normalizeData({ categories: window.app.data.categories, shortcuts: [message.shortcut] });
       const newItem = merged && merged.shortcuts[0];
       if (!newItem) { sendResponse({ success: false, message: '无效数据' }); return true; }
+      if (window.app.data.categories.length && !window.app.data.categories.some(c => c.id === newItem.cat)) {
+        newItem.cat = window.app.data.categories[0].id;
+      }
       // 检查是否已存在
       const exists = window.app.data.shortcuts.some(s => s.url === newItem.url);
       if (!exists) {

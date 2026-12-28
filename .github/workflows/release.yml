@@ -30,8 +30,7 @@ jobs:
             -x "dist/*" \
             -x "*.md" \
             -x "sc.png" \
-            -x "icon-orig.png" \
-            -x "LICENSE"
+            -x "icon-orig.png"
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
