@@ -190,7 +190,69 @@ class NueTab {
         this.setupEvents();
         this.syncFromStorage();
     }
-    save() { this._hasLocalData = true; this.data._savedAt = Date.now(); const json = JSON.stringify(this.data); localStorage.setItem('nuetab_ult_data', json); if(typeof chrome!=='undefined'&&chrome.storage) chrome.storage.local.set({nuetab_ult_data: json}); }
+    withStorageLock(fn) {
+        if (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) {
+            return navigator.locks.request('nuetab_storage_lock', fn);
+        }
+        this._storageLock = (this._storageLock || Promise.resolve()).then(fn, fn);
+        return this._storageLock;
+    }
+    reloadLatestLocal() {
+        try {
+            const raw = localStorage.getItem('nuetab_ult_data');
+            if (!raw) return false;
+            const parsed = JSON.parse(raw);
+            const localTs = (parsed && typeof parsed._savedAt === 'number') ? parsed._savedAt : 0;
+            if (localTs > (this.data._savedAt || 0)) {
+                const normalized = this.normalizeData(parsed);
+                if (normalized) {
+                    normalized._savedAt = localTs;
+                    this.data = normalized;
+                    this._hasLocalData = true;
+                    if (!this.data.categories.some(c => c.id === this.state.catFilter)) this.state.catFilter = this.data.categories[0].id;
+                    return true;
+                }
+            }
+        } catch (e) {}
+        return false;
+    }
+    persistData(updateTimestamp = true) {
+        this._hasLocalData = true;
+        if (updateTimestamp || !this.data._savedAt) this.data._savedAt = Date.now();
+        const json = JSON.stringify(this.data);
+        localStorage.setItem('nuetab_ult_data', json);
+        return new Promise((resolve) => {
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                chrome.storage.local.set({ nuetab_ult_data: json }, () => resolve());
+            } else {
+                resolve();
+            }
+        });
+    }
+    save() {
+        this._hasLocalData = true;
+        this.data._savedAt = Date.now();
+        const snapshot = JSON.stringify(this.data);
+        const savedAt = this.data._savedAt;
+        localStorage.setItem('nuetab_ult_data', snapshot);
+        return this.withStorageLock(() => new Promise((resolve) => {
+            let latestJson = snapshot;
+            try {
+                const raw = localStorage.getItem('nuetab_ult_data');
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed._savedAt === 'number' && parsed._savedAt > savedAt) {
+                        latestJson = raw;
+                    }
+                }
+            } catch (e) {}
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                chrome.storage.local.set({ nuetab_ult_data: latestJson }, () => resolve());
+            } else {
+                resolve();
+            }
+        }));
+    }
     addIncomingShortcut(shortcut) {
         const merged = this.normalizeData({ categories: this.data.categories, shortcuts: [shortcut] });
         const newItem = merged && merged.shortcuts[0];
@@ -202,14 +264,20 @@ class NueTab {
         this.data.shortcuts.push(newItem);
         return { duplicate: false, item: newItem };
     }
-    // 从 chrome.storage 同步数据：支持旧版无时间戳备份迁移，并合并 popup 待处理的快捷方式队列
+    // 从 chrome.storage 同步数据：跨标签页串行化读取-合并-保存，持久化完成后再确认 pending 队列
     syncFromStorage() {
         if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
-        chrome.storage.local.get(['nuetab_ult_data', 'nuetab_pending_shortcuts'], (result) => {
+        return this.withStorageLock(async () => {
             try {
-                let dataChanged = false;
+                let dataChanged = this.reloadLatestLocal();
                 let needSave = false;
                 let needBackup = false;
+                const ackUrls = [];
+
+                const result = await new Promise((resolve) => {
+                    chrome.storage.local.get(['nuetab_ult_data', 'nuetab_pending_shortcuts'], resolve);
+                });
+
                 if (result && result.nuetab_ult_data) {
                     const stored = JSON.parse(result.nuetab_ult_data);
                     const storedTs = (stored && typeof stored._savedAt === 'number') ? stored._savedAt : 0;
@@ -234,7 +302,6 @@ class NueTab {
 
                 const pending = Array.isArray(result && result.nuetab_pending_shortcuts) ? result.nuetab_pending_shortcuts : [];
                 if (pending.length) {
-                    const ackUrls = [];
                     pending.forEach(item => {
                         if (!item || !item.url) return;
                         const res = this.addIncomingShortcut(item);
@@ -246,14 +313,19 @@ class NueTab {
                             }
                         }
                     });
-                    if (ackUrls.length && chrome.runtime && chrome.runtime.sendMessage) {
-                        const p = chrome.runtime.sendMessage({ action: 'ackPendingShortcuts', urls: ackUrls });
-                        if (p && p.catch) p.catch(() => {});
-                    }
                 }
 
-                if (needSave) this.save();
-                else if (needBackup) chrome.storage.local.set({ nuetab_ult_data: JSON.stringify(this.data) });
+                if (needSave) {
+                    await this.persistData(true);
+                } else if (needBackup) {
+                    await this.persistData(false);
+                }
+
+                if (ackUrls.length && chrome.runtime && chrome.runtime.sendMessage) {
+                    const p = chrome.runtime.sendMessage({ action: 'ackPendingShortcuts', urls: ackUrls });
+                    if (p && p.catch) p.catch(() => {});
+                }
+
                 if (dataChanged) {
                     this.renderLayout();
                     this.applyTheme();
@@ -1123,18 +1195,21 @@ window.app = new NueTab();
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === 'addShortcut' && message.shortcut) {
-      const res = window.app.addIncomingShortcut(message.shortcut);
-      if (!res) { sendResponse({ success: false, message: '无效数据' }); return true; }
-      const ack = chrome.runtime.sendMessage({ action: 'ackPendingShortcuts', urls: [res.item.url] });
-      if (ack && ack.catch) ack.catch(() => {});
-      if (!res.duplicate) {
-        window.app.save();
-        window.app.renderShortcuts();
-        window.app.renderExtendedList();
-        sendResponse({ success: true });
-      } else {
-        sendResponse({ success: false, message: '已存在' });
-      }
+      window.app.withStorageLock(async () => {
+        const localUpdated = window.app.reloadLatestLocal();
+        const res = window.app.addIncomingShortcut(message.shortcut);
+        if (!res) { sendResponse({ success: false, message: '无效数据' }); return; }
+        if (!res.duplicate) {
+          await window.app.persistData(true);
+        }
+        const ack = chrome.runtime.sendMessage({ action: 'ackPendingShortcuts', urls: [res.item.url] });
+        if (ack && ack.catch) ack.catch(() => {});
+        if (!res.duplicate || localUpdated) {
+          window.app.renderShortcuts();
+          window.app.renderExtendedList();
+        }
+        sendResponse(res.duplicate ? { success: false, message: '已存在' } : { success: true });
+      }).catch(() => sendResponse({ success: false, message: '保存失败' }));
     }
     return true;
   });
