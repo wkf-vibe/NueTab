@@ -114,9 +114,39 @@ class NueTab {
         if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
         const d = { settings: {}, engines: [], categories: [], shortcuts: [] };
         d._savedAt = typeof data._savedAt === 'number' ? data._savedAt : 0;
-        d.settings = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) ? data.settings : {};
+        const rawSettings = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) ? data.settings : {};
         const def = DEFAULT_DATA.settings;
-        for (const k in def) if (d.settings[k] === undefined) d.settings[k] = def[k];
+        const cleanSettings = {};
+        const validWidgets = new Set(def.layoutOrder);
+        for (const k in def) {
+            const defVal = def[k];
+            const val = rawSettings[k];
+            if (k === 'layoutOrder') {
+                if (Array.isArray(val)) {
+                    const seen = new Set();
+                    const filtered = val.filter(id => typeof id === 'string' && validWidgets.has(id) && !seen.has(id) && seen.add(id));
+                    def.layoutOrder.forEach(id => { if (!seen.has(id)) filtered.push(id); });
+                    cleanSettings[k] = filtered;
+                } else {
+                    cleanSettings[k] = [...defVal];
+                }
+            } else if (k === 'weather') {
+                const w = (val && typeof val === 'object' && !Array.isArray(val)) ? val : {};
+                cleanSettings[k] = {
+                    city: (typeof w.city === 'string' && w.city.trim()) ? w.city : defVal.city,
+                    lat: (typeof w.lat === 'number' && Number.isFinite(w.lat)) ? w.lat : defVal.lat,
+                    lon: (typeof w.lon === 'number' && Number.isFinite(w.lon)) ? w.lon : defVal.lon
+                };
+            } else if (typeof defVal === 'number') {
+                const num = (typeof val === 'number' || (typeof val === 'string' && val.trim() !== '')) ? Number(val) : NaN;
+                cleanSettings[k] = Number.isFinite(num) ? num : defVal;
+            } else if (typeof defVal === 'boolean') {
+                cleanSettings[k] = (typeof val === 'boolean') ? val : defVal;
+            } else {
+                cleanSettings[k] = (typeof val === 'string') ? val : defVal;
+            }
+        }
+        d.settings = cleanSettings;
         const cleanIcon = (icon) => (typeof icon === 'string' && icon.startsWith('<svg')) ? sanitizeSvg(icon) : (typeof icon === 'string' ? icon : '');
         d.engines = (Array.isArray(data.engines) ? data.engines : DEFAULT_DATA.engines)
             .filter(e => e && typeof e.url === 'string' && e.url && typeof e.name === 'string')
@@ -179,10 +209,12 @@ class NueTab {
             try {
                 let dataChanged = false;
                 let needSave = false;
+                let needBackup = false;
                 if (result && result.nuetab_ult_data) {
                     const stored = JSON.parse(result.nuetab_ult_data);
                     const storedTs = (stored && typeof stored._savedAt === 'number') ? stored._savedAt : 0;
-                    const shouldAdopt = (storedTs > (this.data._savedAt || 0)) || (!this._hasLocalData && storedTs === 0);
+                    const localTs = this.data._savedAt || 0;
+                    const shouldAdopt = (storedTs > localTs) || (!this._hasLocalData && storedTs === 0);
                     if (shouldAdopt) {
                         const merged = this.normalizeData(stored);
                         if (merged) {
@@ -193,6 +225,8 @@ class NueTab {
                             dataChanged = true;
                             if (storedTs === 0) needSave = true;
                         }
+                    } else if (this._hasLocalData && localTs > storedTs) {
+                        needBackup = true;
                     }
                 } else if (this._hasLocalData) {
                     needSave = true;
@@ -219,6 +253,7 @@ class NueTab {
                 }
 
                 if (needSave) this.save();
+                else if (needBackup) chrome.storage.local.set({ nuetab_ult_data: JSON.stringify(this.data) });
                 if (dataChanged) {
                     this.renderLayout();
                     this.applyTheme();
@@ -750,7 +785,15 @@ class NueTab {
         document.getElementById('btn-close-engine').onclick = () => document.getElementById('modal-engine').classList.remove('active');
         document.getElementById('btn-save-engine').onclick = () => this.saveEngine();
         document.getElementById('btn-clear-cache').onclick = () => assetManager.clear();
-        document.getElementById('btn-reset').onclick = () => { if(confirm('重置?')) { localStorage.removeItem('nuetab_ult_data'); location.reload(); }};
+        document.getElementById('btn-reset').onclick = () => {
+            if (!confirm('重置?')) return;
+            localStorage.removeItem('nuetab_ult_data');
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                chrome.storage.local.remove(['nuetab_ult_data', 'nuetab_pending_shortcuts'], () => location.reload());
+            } else {
+                location.reload();
+            }
+        };
         document.getElementById('btn-export').onclick = () => { const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(this.data)],{type:'application/json'})); a.download='backup.json'; a.click(); };
         document.getElementById('btn-import').onclick = () => document.getElementById('import-file').click();
         document.getElementById('import-file').onchange = (e) => {
@@ -808,17 +851,37 @@ class NueTab {
         if (!inp || inp.dataset.searchBound) return;
         inp.dataset.searchBound = '1';
         let timer;
+        let reqSeq = 0;
         inp.addEventListener('input', () => {
-            if (!this.data.settings.searchSuggestions) return;
             clearTimeout(timer);
+            reqSeq++;
+            if (!this.data.settings.searchSuggestions) {
+                this.sugg({ s: [] });
+                return;
+            }
+            const val = inp.value;
+            if (!val) {
+                this.sugg({ s: [] });
+                return;
+            }
+            const seq = reqSeq;
             timer = setTimeout(() => {
-                const val = inp.value;
-                if (!val) return document.getElementById('suggestions-box')?.classList.remove('active');
                 const curr = this.data.engines.find(x => x.id === this.data.settings.currEngine);
                 const engineId = curr ? curr.id : (this.data.engines[0]?.id || 'baidu');
+                const isStale = () => {
+                    const latest = this.data.engines.find(x => x.id === this.data.settings.currEngine);
+                    const latestEngineId = latest ? latest.id : (this.data.engines[0]?.id || 'baidu');
+                    return seq !== reqSeq || inp.value !== val || latestEngineId !== engineId || !this.data.settings.searchSuggestions;
+                };
                 this.fetchSuggestions(engineId, val)
-                    .then(list => { if (list && list.length) this.sugg({ s: list }); })
-                    .catch(() => {});
+                    .then(list => {
+                        if (isStale()) return;
+                        this.sugg({ s: Array.isArray(list) ? list : [] });
+                    })
+                    .catch(() => {
+                        if (isStale()) return;
+                        this.sugg({ s: [] });
+                    });
             }, 200);
         });
         inp.addEventListener('keydown', e => {
