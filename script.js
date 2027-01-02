@@ -1,4 +1,11 @@
-function escapeHtml(str) { const d = document.createElement('div'); d.textContent = str; return d.innerHTML; }
+function escapeHtml(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 function sanitizeSvg(svg) {
     if (typeof svg !== 'string' || !svg.trim().startsWith('<svg')) return '';
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
@@ -183,6 +190,7 @@ class NueTab {
         const normalized = this.normalizeData(loaded);
         this._hasLocalData = Boolean(normalized);
         this.data = normalized || JSON.parse(JSON.stringify(DEFAULT_DATA));
+        this._baseSnapshot = JSON.parse(JSON.stringify(this.data));
     }
     async init() {
         this.renderLayout();
@@ -197,6 +205,101 @@ class NueTab {
         this._storageLock = (this._storageLock || Promise.resolve()).then(fn, fn);
         return this._storageLock;
     }
+    readLatestPersisted() {
+        return new Promise((resolve) => {
+            let localParsed = null;
+            try {
+                const raw = localStorage.getItem('nuetab_ult_data');
+                if (raw) localParsed = this.normalizeData(JSON.parse(raw));
+            } catch (e) { localParsed = null; }
+
+            if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
+                return resolve({ latest: localParsed, local: localParsed, stored: null, pending: [] });
+            }
+            chrome.storage.local.get(['nuetab_ult_data', 'nuetab_pending_shortcuts'], (result) => {
+                let storedParsed = null;
+                try {
+                    if (result && result.nuetab_ult_data) {
+                        storedParsed = this.normalizeData(JSON.parse(result.nuetab_ult_data));
+                    }
+                } catch (e) { storedParsed = null; }
+                const pending = Array.isArray(result && result.nuetab_pending_shortcuts) ? result.nuetab_pending_shortcuts : [];
+                let latest = localParsed;
+                if (storedParsed && (!localParsed || (storedParsed._savedAt || 0) > (localParsed._savedAt || 0))) {
+                    latest = storedParsed;
+                }
+                resolve({ latest, local: localParsed, stored: storedParsed, pending });
+            });
+        });
+    }
+    mergeById(baseList, latestList, localList, dedupeKey) {
+        const baseArr = Array.isArray(baseList) ? baseList : [];
+        const latestArr = Array.isArray(latestList) ? latestList : [];
+        const localArr = Array.isArray(localList) ? localList : [];
+        const baseMap = new Map(baseArr.map(item => [item.id, item]));
+        const localMap = new Map(localArr.map(item => [item.id, item]));
+
+        const result = [];
+        const seenIds = new Set();
+        const seenKeys = new Set();
+
+        // 从 latest 出发：保留本页未删除的项，应用本页相对 base 修改过的项
+        latestArr.forEach(item => {
+            if (baseMap.has(item.id) && !localMap.has(item.id)) return; // 本页已删除
+            const localItem = localMap.get(item.id);
+            const baseItem = baseMap.get(item.id);
+            const chosen = (localItem && (!baseItem || JSON.stringify(localItem) !== JSON.stringify(baseItem)))
+                ? localItem
+                : item;
+            result.push(chosen);
+            seenIds.add(chosen.id);
+            if (dedupeKey && chosen[dedupeKey]) seenKeys.add(chosen[dedupeKey]);
+        });
+
+        // 追加本页新增的项
+        localArr.forEach(item => {
+            if (seenIds.has(item.id) || baseMap.has(item.id)) return;
+            if (dedupeKey && item[dedupeKey] && seenKeys.has(item[dedupeKey])) return;
+            result.push(item);
+            seenIds.add(item.id);
+            if (dedupeKey && item[dedupeKey]) seenKeys.add(item[dedupeKey]);
+        });
+
+        // 若本页进行了重排序，按本页顺序排列共有项并保留另一页新增项在末尾
+        const baseOrder = baseArr.map(x => x.id).join(',');
+        const localOrder = localArr.map(x => x.id).join(',');
+        if (baseOrder !== localOrder) {
+            const byId = new Map(result.map(x => [x.id, x]));
+            const ordered = [];
+            localArr.forEach(item => {
+                if (byId.has(item.id)) {
+                    ordered.push(byId.get(item.id));
+                    byId.delete(item.id);
+                }
+            });
+            byId.forEach(item => ordered.push(item));
+            return ordered;
+        }
+        return result;
+    }
+    reconcileData(base, latest, local) {
+        if (!latest) return local;
+        if (!base) return local;
+        const mergedSettings = { ...latest.settings };
+        for (const k in local.settings) {
+            if (JSON.stringify(local.settings[k]) !== JSON.stringify(base.settings[k])) {
+                mergedSettings[k] = local.settings[k];
+            }
+        }
+        const merged = this.normalizeData({
+            _savedAt: Math.max(latest._savedAt || 0, local._savedAt || 0),
+            settings: mergedSettings,
+            engines: this.mergeById(base.engines, latest.engines, local.engines),
+            categories: this.mergeById(base.categories, latest.categories, local.categories),
+            shortcuts: this.mergeById(base.shortcuts, latest.shortcuts, local.shortcuts, 'url')
+        });
+        return merged || local;
+    }
     reloadLatestLocal() {
         try {
             const raw = localStorage.getItem('nuetab_ult_data');
@@ -208,6 +311,7 @@ class NueTab {
                 if (normalized) {
                     normalized._savedAt = localTs;
                     this.data = normalized;
+                    this._baseSnapshot = JSON.parse(JSON.stringify(this.data));
                     this._hasLocalData = true;
                     if (!this.data.categories.some(c => c.id === this.state.catFilter)) this.state.catFilter = this.data.categories[0].id;
                     return true;
@@ -216,11 +320,14 @@ class NueTab {
         } catch (e) {}
         return false;
     }
-    persistData(updateTimestamp = true) {
+    persistData(updateTimestamp = true, minPrevTs = 0) {
         this._hasLocalData = true;
-        if (updateTimestamp || !this.data._savedAt) this.data._savedAt = Date.now();
+        if (updateTimestamp || !this.data._savedAt) {
+            this.data._savedAt = Math.max(Date.now(), (this.data._savedAt || 0) + 1, minPrevTs + 1);
+        }
         const json = JSON.stringify(this.data);
         localStorage.setItem('nuetab_ult_data', json);
+        this._baseSnapshot = JSON.parse(json);
         return new Promise((resolve) => {
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
                 chrome.storage.local.set({ nuetab_ult_data: json }, () => resolve());
@@ -229,29 +336,31 @@ class NueTab {
             }
         });
     }
-    save() {
-        this._hasLocalData = true;
-        this.data._savedAt = Date.now();
-        const snapshot = JSON.stringify(this.data);
-        const savedAt = this.data._savedAt;
-        localStorage.setItem('nuetab_ult_data', snapshot);
-        return this.withStorageLock(() => new Promise((resolve) => {
-            let latestJson = snapshot;
-            try {
-                const raw = localStorage.getItem('nuetab_ult_data');
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    if (parsed && typeof parsed._savedAt === 'number' && parsed._savedAt > savedAt) {
-                        latestJson = raw;
-                    }
-                }
-            } catch (e) {}
-            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                chrome.storage.local.set({ nuetab_ult_data: latestJson }, () => resolve());
+    save(options = {}) {
+        const replace = Boolean(options && options.replace);
+        const candidate = JSON.parse(JSON.stringify(this.data));
+        const base = replace ? null : (this._baseSnapshot ? JSON.parse(JSON.stringify(this._baseSnapshot)) : null);
+        return this.withStorageLock(async () => {
+            const { latest } = await this.readLatestPersisted();
+            const latestTs = latest ? (latest._savedAt || 0) : 0;
+            const baseTs = base ? (base._savedAt || 0) : 0;
+            let reconciled = false;
+            if (!replace && latest && latestTs > baseTs) {
+                this.data = this.reconcileData(base, latest, candidate);
+                reconciled = true;
             } else {
-                resolve();
+                this.data = candidate;
             }
-        }));
+            if (!this.data.categories.some(c => c.id === this.state.catFilter)) {
+                this.state.catFilter = this.data.categories[0].id;
+            }
+            await this.persistData(true, latestTs);
+            if (reconciled) {
+                this.renderShortcuts();
+                this.renderExtendedTabs();
+                this.applyTheme();
+            }
+        });
     }
     addIncomingShortcut(shortcut) {
         const merged = this.normalizeData({ categories: this.data.categories, shortcuts: [shortcut] });
@@ -274,25 +383,20 @@ class NueTab {
                 let needBackup = false;
                 const ackUrls = [];
 
-                const result = await new Promise((resolve) => {
-                    chrome.storage.local.get(['nuetab_ult_data', 'nuetab_pending_shortcuts'], resolve);
-                });
+                const { stored, pending } = await this.readLatestPersisted();
+                const storedTs = stored ? (stored._savedAt || 0) : 0;
 
-                if (result && result.nuetab_ult_data) {
-                    const stored = JSON.parse(result.nuetab_ult_data);
-                    const storedTs = (stored && typeof stored._savedAt === 'number') ? stored._savedAt : 0;
+                if (stored) {
                     const localTs = this.data._savedAt || 0;
                     const shouldAdopt = (storedTs > localTs) || (!this._hasLocalData && storedTs === 0);
                     if (shouldAdopt) {
-                        const merged = this.normalizeData(stored);
-                        if (merged) {
-                            merged._savedAt = storedTs;
-                            this.data = merged;
-                            this._hasLocalData = true;
-                            if (!this.data.categories.some(c => c.id === this.state.catFilter)) this.state.catFilter = this.data.categories[0].id;
-                            dataChanged = true;
-                            if (storedTs === 0) needSave = true;
-                        }
+                        stored._savedAt = storedTs;
+                        this.data = stored;
+                        this._baseSnapshot = JSON.parse(JSON.stringify(this.data));
+                        this._hasLocalData = true;
+                        if (!this.data.categories.some(c => c.id === this.state.catFilter)) this.state.catFilter = this.data.categories[0].id;
+                        dataChanged = true;
+                        if (storedTs === 0) needSave = true;
                     } else if (this._hasLocalData && localTs > storedTs) {
                         needBackup = true;
                     }
@@ -300,7 +404,6 @@ class NueTab {
                     needSave = true;
                 }
 
-                const pending = Array.isArray(result && result.nuetab_pending_shortcuts) ? result.nuetab_pending_shortcuts : [];
                 if (pending.length) {
                     pending.forEach(item => {
                         if (!item || !item.url) return;
@@ -316,9 +419,9 @@ class NueTab {
                 }
 
                 if (needSave) {
-                    await this.persistData(true);
+                    await this.persistData(true, storedTs);
                 } else if (needBackup) {
-                    await this.persistData(false);
+                    await this.persistData(false, storedTs);
                 }
 
                 if (ackUrls.length && chrome.runtime && chrome.runtime.sendMessage) {
@@ -871,7 +974,7 @@ class NueTab {
         document.getElementById('import-file').onchange = (e) => {
             const file = e.target.files[0]; if(!file) return;
             const reader = new FileReader();
-            reader.onload = (ev) => {
+            reader.onload = async (ev) => {
                 try {
                     const imported = JSON.parse(ev.target.result);
                     if (!imported || typeof imported !== 'object' || Array.isArray(imported) || !Array.isArray(imported.shortcuts) || !imported.settings || typeof imported.settings !== 'object' || Array.isArray(imported.settings)) {
@@ -880,7 +983,8 @@ class NueTab {
                     const data = this.normalizeData(imported);
                     if (!data) { alert('无效的配置文件'); return; }
                     this.data = data;
-                    this.save(); location.reload();
+                    await this.save({ replace: true });
+                    location.reload();
                 } catch(err) { alert('配置文件解析失败'); }
             };
             reader.readAsText(file);
@@ -888,6 +992,16 @@ class NueTab {
         };
 
         this.bindSearchInput();
+
+        window.addEventListener('storage', (e) => {
+            if (e.key !== 'nuetab_ult_data' || !e.newValue) return;
+            this.withStorageLock(async () => {
+                if (this.reloadLatestLocal()) {
+                    this.renderLayout();
+                    this.applyTheme();
+                }
+            });
+        });
 
         window.addEventListener('wheel', e => {
             if(this.data.settings.navMode !== 'scroll') return;
@@ -1129,8 +1243,13 @@ class NueTab {
         const list = document.getElementById('cat-list-editor'); list.innerHTML = '';
         this.data.categories.forEach((c, idx) => {
             const d = document.createElement('div'); d.className = 'list-row';
-            let iconDisplay = c.icon.startsWith('<svg') ? sanitizeSvg(c.icon) : `<img src="${escapeHtml(c.icon)}">`;
+            const isSvg = typeof c.icon === 'string' && c.icon.startsWith('<svg');
+            let iconDisplay = isSvg ? sanitizeSvg(c.icon) : `<img alt="" style="display:none">`;
             d.innerHTML = `<div class="list-info">${iconDisplay} <span>${escapeHtml(c.name)}</span></div><div><button class="btn btn-secondary">编辑</button> <button class="btn btn-danger">×</button></div>`;
+            if (!isSvg && c.icon) {
+                const img = d.querySelector('img');
+                if (img) assetManager.loadImg(img, c.icon);
+            }
             d.querySelector('.btn-secondary').onclick = () => this.openCatEdit(c.id);
             d.querySelector('.btn-danger').onclick = () => this.delCat(idx);
             list.appendChild(d);
