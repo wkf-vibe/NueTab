@@ -25,6 +25,7 @@ import type {
 
 export const STORAGE_KEY = 'nuetab_ult_data';
 export const PENDING_SHORTCUTS_KEY = 'nuetab_pending_shortcuts';
+export const WEATHER_CACHE_KEY = 'nuetab_weather_cache';
 
 const VALID_WIDGETS: readonly WidgetId[] = ['widget-header', 'widget-search', 'widget-grid'];
 const VALID_BG_TYPES: readonly BgType[] = ['bing', 'color', 'image', 'video'];
@@ -56,6 +57,7 @@ export const DEFAULT_DATA: NueTabData = {
     searchRadius: 18,
     searchSuggestions: true,
     showWeather: true,
+    hideShortcutLabels: false,
     iconSource: 'https://www.google.com/s2/favicons?domain={domain}&sz=128',
     timeColor: 'linear-gradient(to bottom, #fff, #ccc)',
     dateColor: 'rgba(255,255,255,0.8)',
@@ -179,6 +181,7 @@ export function normalizeData(raw: unknown): NueTabData | null {
     searchRadius: asFiniteNumber(rs.searchRadius, def.searchRadius),
     searchSuggestions: typeof rs.searchSuggestions === 'boolean' ? rs.searchSuggestions : def.searchSuggestions,
     showWeather: typeof rs.showWeather === 'boolean' ? rs.showWeather : def.showWeather,
+    hideShortcutLabels: typeof rs.hideShortcutLabels === 'boolean' ? rs.hideShortcutLabels : def.hideShortcutLabels,
     iconSource: typeof rs.iconSource === 'string' ? rs.iconSource : def.iconSource,
     timeColor: isSafeCssColorValue(rs.timeColor) && rs.timeColor.trim() ? rs.timeColor : def.timeColor,
     dateColor: isSafeCssColorValue(rs.dateColor) && rs.dateColor.trim() ? rs.dateColor : def.dateColor,
@@ -441,13 +444,14 @@ export class StorageRepository {
       fresh._resetAt = ts;
       if (hasExtensionStorage()) {
         await storageSet({ [STORAGE_KEY]: JSON.stringify(fresh) });
-        await storageRemove(PENDING_SHORTCUTS_KEY);
+        await storageRemove([PENDING_SHORTCUTS_KEY, WEATHER_CACHE_KEY]);
       } else {
         this.writeFallbackLocalStorage(fresh);
       }
       if (typeof localStorage !== 'undefined') {
         try {
           localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(WEATHER_CACHE_KEY);
         } catch {
           // ignore
         }

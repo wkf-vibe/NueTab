@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <style>
@@ -9,40 +9,91 @@
       box-sizing: border-box;
     }
     body {
-      width: 200px;
-      padding: 10px;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #1a1a1a;
+      width: 260px;
+      padding: 12px;
+      color-scheme: dark;
+      font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      background: #14161a;
+      color: #f4f4f5;
+    }
+    .page-preview {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 10px;
+    }
+    .page-title {
+      font-size: 13px;
+      font-weight: 600;
       color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 3px;
+    }
+    .page-host {
+      font-size: 11px;
+      color: #9ca3af;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cat-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      color: #a1a1aa;
+    }
+    .cat-select {
+      flex: 1;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #f4f4f5;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
+      outline: none;
+    }
+    .cat-select:focus {
+      border-color: #00f2ea;
+    }
+    .cat-select option {
+      background: #1c1f26;
+      color: #f4f4f5;
     }
     .menu-item {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 12px 14px;
+      padding: 10px 12px;
       cursor: pointer;
       border-radius: 8px;
-      transition: background 0.2s;
-      font-size: 14px;
+      transition: background 0.18s;
+      font-size: 13px;
     }
     .menu-item:hover {
-      background: rgba(0, 242, 234, 0.15);
+      background: rgba(0, 242, 234, 0.14);
     }
     .menu-item svg {
-      width: 18px;
-      height: 18px;
+      width: 17px;
+      height: 17px;
       fill: #00f2ea;
+      flex-shrink: 0;
     }
     .divider {
       height: 1px;
-      background: rgba(255,255,255,0.1);
+      background: rgba(255, 255, 255, 0.08);
       margin: 8px 0;
     }
     .status {
       text-align: center;
-      padding: 10px;
+      min-height: 18px;
+      padding-top: 6px;
       font-size: 12px;
-      color: #888;
+      color: #9ca3af;
     }
     .success {
       color: #00f2ea;
@@ -53,6 +104,14 @@
   </style>
 </head>
 <body>
+  <div class="page-preview">
+    <div class="page-title" id="page-title">读取当前页面...</div>
+    <div class="page-host" id="page-host">-</div>
+  </div>
+  <div class="cat-row">
+    <label for="popup-cat">分类</label>
+    <select class="cat-select" id="popup-cat"></select>
+  </div>
   <div class="menu-item" id="add-home">
     <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
     <span>添加到首页</span>

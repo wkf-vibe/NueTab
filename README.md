@@ -1,6 +1,6 @@
 # NueTab - 极简且强大的新标签页扩展
 
-![Version](https://img.shields.io/badge/version-1.2.1-blue.svg)
+![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Firefox](https://img.shields.io/badge/Firefox-supported-orange.svg)
 ![Chrome](https://img.shields.io/badge/Chrome-supported-brightgreen.svg)
@@ -66,14 +66,20 @@ npm run verify     # 一键运行类型检查 + 单测 + 构建 + 版本一致�
 
 ## 更新日志
 
-### v1.2.1
+### v2.0.0
 
 - 全面重构为 TypeScript + esbuild 模块化架构，新增单元测试与 GitHub Actions CI
-- 深度适配 Firefox（通用书签树根节点、拖拽 `dataTransfer` 兼容、标准滚动条与 `background-clip`、零内联事件 CSP 合规、`about:` 过滤）
-- 统一以 `storage.local` 为单一数据源，自动平滑迁移旧版 `localStorage` 数据
-- 本地上传壁纸/视频/图标接入 IndexedDB（`idb://`）存储，解除容量限制并修复缓存统计
-- 新增 5 套一键主题预设、全局快捷键（`/` 聚焦搜索、`Esc` 关闭浮层）以及毛玻璃风格 Toast 与自定义确认弹窗
+- 深度适配 Firefox（通用书签树根节点、过滤书签分隔符、拖拽 `dataTransfer` 兼容、标准滚动条与 `background-clip`、零内联事件 CSP 合规、`about:` 过滤）
+- 统一以 `storage.local` 为单一数据源，自动平滑迁移旧版 `localStorage` 数据；本地上传壁纸/视频/图标接入 IndexedDB（`idb://`）存储
+- 智能搜索升级：支持 `Tab` 键循环切引擎、`g `/`b `/`bd ` 前缀临时切引擎、网址/域名直达及 `/` 键帽提示
+- 天气组件新增 30 分钟本地缓存，打开新标签页秒显温度不闪烁
+- 新增 5 套一键主题预设、全局强调色选择器、滑块实时数值、简洁模式（隐藏图标文字）、弹窗入场动效与毛玻璃 Toast/确认弹窗
+- 新增应用库与侧边栏（书签/历史）实时搜索、快捷方式编辑弹窗删除与回车保存、Popup 页面预览与分类直选
+
+### v1.2.1
+
 - 全面加固 XSS 防护（DOM API 挂载、SVG 白名单清洗、`escapeHtml` 引号转义）
+- 优化时钟更新频率与数据校验导入流程
 
 ### v1.2.0
 

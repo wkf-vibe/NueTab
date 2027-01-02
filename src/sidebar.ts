@@ -24,11 +24,29 @@ export class SidebarController {
   private bookmarkRootId: string | null = null;
   private navSeq = 0;
   private contentSeq = 0;
+  private activeMode: 'history' | 'bookmarks' = 'history';
+  private activeFolderId: string | null = null;
+  private searchQuery = '';
 
   constructor(private ctx: AppContext) {}
 
+  setSearchQuery(q: string): void {
+    if (!this.ctx.state.sidebarOpen) return;
+    this.searchQuery = q.trim().toLowerCase();
+    if (this.activeMode === 'history') {
+      void this.loadHistoryContent();
+    } else if (this.activeFolderId) {
+      void this.loadBookmarksContent(this.activeFolderId);
+    }
+  }
+
   open(mode: 'history' | 'bookmarks'): void {
     this.ctx.state.sidebarOpen = true;
+    this.activeMode = mode;
+    this.activeFolderId = null;
+    this.searchQuery = '';
+    const searchInput = document.getElementById('sidebar-search') as HTMLInputElement | null;
+    if (searchInput) searchInput.value = '';
     document.getElementById('sidebar-overlay')?.classList.add('active');
     document.getElementById('right-sidebar')?.classList.add('open');
     void this.renderNav(mode);
@@ -58,6 +76,7 @@ export class SidebarController {
   }
 
   private async renderNav(activeMode: 'history' | 'bookmarks'): Promise<void> {
+    this.activeMode = activeMode;
     const seq = ++this.navSeq;
     const navList = document.getElementById('sidebar-nav-list');
     if (!navList) return;
@@ -99,6 +118,7 @@ export class SidebarController {
                 span.textContent = child.title;
                 div.appendChild(span);
                 div.onclick = () => {
+                  this.activeMode = 'bookmarks';
                   document.querySelectorAll('.nav-item').forEach((n) => n.classList.remove('active'));
                   div.classList.add('active');
                   void this.loadBookmarksContent(child.id);
@@ -141,7 +161,7 @@ export class SidebarController {
 
     let results;
     try {
-      results = await historySearch(100);
+      results = await historySearch(150, this.searchQuery);
     } catch {
       if (seq === this.contentSeq) list.textContent = '历史记录加载失败';
       return;
@@ -151,7 +171,7 @@ export class SidebarController {
     if (!results.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'padding:20px;color:var(--theme-subtext);text-align:center';
-      empty.textContent = '暂无访问记录';
+      empty.textContent = this.searchQuery ? '未找到匹配的历史记录' : '暂无访问记录';
       list.appendChild(empty);
       return;
     }
@@ -202,6 +222,7 @@ export class SidebarController {
   }
 
   private async loadBookmarksContent(folderId: string): Promise<void> {
+    this.activeFolderId = folderId;
     const seq = ++this.contentSeq;
     const titleEl = document.getElementById('sidebar-content-title');
     const crumb = document.getElementById('sidebar-crumb');
@@ -235,11 +256,32 @@ export class SidebarController {
     list.textContent = '';
 
     // 过滤 Firefox 书签分隔符 (type === 'separator')，避免渲染成假文件夹
-    const children = (node.children || []).filter((bm) => bm.type !== 'separator');
+    let children = (node.children || []).filter((bm) => bm.type !== 'separator');
+    if (this.searchQuery) {
+      // 搜索模式下递归搜当前目录及子目录里的书签，方便快速定位
+      const matched: BookmarkNode[] = [];
+      const walk = (nodes: BookmarkNode[]) => {
+        for (const item of nodes) {
+          if (item.type === 'separator') continue;
+          if (item.url) {
+            if (
+              (item.title || '').toLowerCase().includes(this.searchQuery) ||
+              item.url.toLowerCase().includes(this.searchQuery)
+            ) {
+              matched.push(item);
+            }
+          } else if (Array.isArray(item.children)) {
+            walk(item.children);
+          }
+        }
+      };
+      walk(children);
+      children = matched;
+    }
     if (!children.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'padding:20px;color:var(--theme-subtext);text-align:center';
-      empty.textContent = '空文件夹';
+      empty.textContent = this.searchQuery ? '未找到匹配的书签' : '空文件夹';
       list.appendChild(empty);
       return;
     }
