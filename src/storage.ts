@@ -26,6 +26,7 @@ import type {
 export const STORAGE_KEY = 'nuetab_ult_data';
 export const PENDING_SHORTCUTS_KEY = 'nuetab_pending_shortcuts';
 export const WEATHER_CACHE_KEY = 'nuetab_weather_cache';
+export const LEGACY_MIGRATED_KEY = 'nuetab_legacy_migrated';
 
 const VALID_WIDGETS: readonly WidgetId[] = ['widget-header', 'widget-search', 'widget-grid'];
 const VALID_BG_TYPES: readonly BgType[] = ['bing', 'color', 'image', 'video'];
@@ -327,7 +328,8 @@ export class StorageRepository {
       const res = await storageGet<{
         nuetab_ult_data?: string | NueTabData;
         nuetab_pending_shortcuts?: IncomingShortcut[];
-      }>([STORAGE_KEY, PENDING_SHORTCUTS_KEY]);
+        nuetab_legacy_migrated?: boolean;
+      }>([STORAGE_KEY, PENDING_SHORTCUTS_KEY, LEGACY_MIGRATED_KEY]);
 
       let stored: NueTabData | null = null;
       if (res[STORAGE_KEY]) {
@@ -340,13 +342,14 @@ export class StorageRepository {
         }
       }
 
-      const legacy = this.readLegacyLocalStorage();
+      const alreadyMigrated = Boolean(res[LEGACY_MIGRATED_KEY]);
+      const legacy = alreadyMigrated ? null : this.readLegacyLocalStorage();
       let data: NueTabData;
       let needPersist = false;
       let migrated = false;
 
       if (stored && legacy) {
-        // 升级迁移：若旧 localStorage 更新，或双方均为旧版无时间戳数据（旧版以 localStorage 为主），优先保留 legacy 的样式与设置
+        // 升级迁移（仅首次执行一次）：优先保留更新的一方或旧版无时间戳 localStorage 样式，并保留 localStorage 不删除
         const legacyTs = legacy._savedAt || 0;
         const storedTs = stored._savedAt || 0;
         if (legacyTs > storedTs || (legacyTs === 0 && storedTs === 0)) {
@@ -380,9 +383,11 @@ export class StorageRepository {
         }
       }
 
-      if (needPersist) {
+      if (needPersist || migrated) {
         data._savedAt = Math.max(Date.now(), (data._savedAt || 0) + 1);
-        await storageSet({ [STORAGE_KEY]: JSON.stringify(data) });
+        const payload: Record<string, unknown> = { [STORAGE_KEY]: JSON.stringify(data) };
+        if (migrated) payload[LEGACY_MIGRATED_KEY] = true;
+        await storageSet(payload);
       }
 
       // 保留旧 localStorage 作为只读兜底备份，不在迁移时删除（仅在用户主动重置时清理）
@@ -424,7 +429,9 @@ export class StorageRepository {
       const prevTs = Math.max(next._savedAt || 0, stored?._savedAt || 0);
       next._savedAt = Math.max(Date.now(), prevTs + 1);
       if (hasExtensionStorage()) {
-        await storageSet({ [STORAGE_KEY]: JSON.stringify(next) });
+        const payload: Record<string, unknown> = { [STORAGE_KEY]: JSON.stringify(next) };
+        if (options?.replace) payload[LEGACY_MIGRATED_KEY] = true;
+        await storageSet(payload);
       } else {
         this.writeFallbackLocalStorage(next);
       }
@@ -439,7 +446,7 @@ export class StorageRepository {
       fresh._savedAt = ts;
       fresh._resetAt = ts;
       if (hasExtensionStorage()) {
-        await storageSet({ [STORAGE_KEY]: JSON.stringify(fresh) });
+        await storageSet({ [STORAGE_KEY]: JSON.stringify(fresh), [LEGACY_MIGRATED_KEY]: true });
         await storageRemove([PENDING_SHORTCUTS_KEY, WEATHER_CACHE_KEY]);
       } else {
         this.writeFallbackLocalStorage(fresh);

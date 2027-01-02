@@ -194,7 +194,7 @@ export class ShortcutsController {
             this.ctx.data.categories.splice(toIdx, 0, moved);
             void this.ctx.save();
             this.renderExtendedTabs();
-            if (this.ctx.state.catFilter !== 'all') this.renderExtendedList();
+            if (this.ctx.state.catFilter === 'all') this.renderExtendedList();
           }
         } else if (dragType === 'item' && dragSrc instanceof HTMLElement) {
           const itemId = dragSrc.dataset.id;
