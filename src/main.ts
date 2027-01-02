@@ -52,9 +52,21 @@ class NueTabApp implements AppContext {
       console.error('load data failed:', e);
     }
 
-    this.renderLayout();
-    await this.applyTheme();
-    this.setupEvents();
+    try {
+      this.renderLayout();
+    } catch (e) {
+      console.error('renderLayout failed:', e);
+    }
+    try {
+      await this.applyTheme();
+    } catch (e) {
+      console.error('applyTheme failed:', e);
+    }
+    try {
+      this.setupEvents();
+    } catch (e) {
+      console.error('setupEvents failed:', e);
+    }
     this.startClock();
 
     storageRepo.subscribe(

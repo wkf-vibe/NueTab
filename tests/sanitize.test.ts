@@ -25,10 +25,12 @@ test('isSafeSvgAttr blocks javascript:, expression(), and url()', () => {
   assert.equal(isSafeSvgAttr('fill', 'expression(alert(1))'), false);
 });
 
-test('sanitizeSvg rejects non-svg and dangerous markup', () => {
+test('sanitizeSvg rejects non-svg and dangerous markup and injects SVG xmlns', () => {
   assert.equal(sanitizeSvg('<div>nope</div>'), '');
   assert.equal(sanitizeSvg('<svg onload="alert(1)"><script>alert(1)</script></svg>'), '');
-  assert.ok(sanitizeSvg('<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>').startsWith('<svg'));
+  const cleaned = sanitizeSvg('<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>');
+  assert.ok(cleaned.startsWith('<svg'));
+  assert.ok(cleaned.includes('xmlns="http://www.w3.org/2000/svg"'));
 });
 
 test('isSafeImageUrl allows extension, https, data:image, and idb:// only', () => {

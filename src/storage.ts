@@ -346,8 +346,10 @@ export class StorageRepository {
       let migrated = false;
 
       if (stored && legacy) {
-        // 升级迁移：若旧 localStorage 更新则采用旧数据，并合并缺失的快捷方式
-        if ((legacy._savedAt || 0) > (stored._savedAt || 0)) {
+        // 升级迁移：若旧 localStorage 更新，或双方均为旧版无时间戳数据（旧版以 localStorage 为主），优先保留 legacy 的样式与设置
+        const legacyTs = legacy._savedAt || 0;
+        const storedTs = stored._savedAt || 0;
+        if (legacyTs > storedTs || (legacyTs === 0 && storedTs === 0)) {
           data = legacy;
           stored.shortcuts.forEach((s) => addShortcutToData(data, s));
         } else {
@@ -383,13 +385,7 @@ export class StorageRepository {
         await storageSet({ [STORAGE_KEY]: JSON.stringify(data) });
       }
 
-      if (migrated && typeof localStorage !== 'undefined') {
-        try {
-          localStorage.removeItem(STORAGE_KEY);
-        } catch {
-          // ignore
-        }
-      }
+      // 保留旧 localStorage 作为只读兜底备份，不在迁移时删除（仅在用户主动重置时清理）
 
       if (ackUrls.length) {
         const ackSet = new Set(ackUrls);
