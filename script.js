@@ -121,6 +121,7 @@ class NueTab {
         if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
         const d = { settings: {}, engines: [], categories: [], shortcuts: [] };
         d._savedAt = typeof data._savedAt === 'number' ? data._savedAt : 0;
+        d._resetAt = typeof data._resetAt === 'number' ? data._resetAt : 0;
         const rawSettings = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) ? data.settings : {};
         const def = DEFAULT_DATA.settings;
         const cleanSettings = {};
@@ -293,6 +294,7 @@ class NueTab {
         }
         const merged = this.normalizeData({
             _savedAt: Math.max(latest._savedAt || 0, local._savedAt || 0),
+            _resetAt: Math.max(latest._resetAt || 0, local._resetAt || 0),
             settings: mergedSettings,
             engines: this.mergeById(base.engines, latest.engines, local.engines),
             categories: this.mergeById(base.categories, latest.categories, local.categories),
@@ -344,7 +346,21 @@ class NueTab {
             const { latest } = await this.readLatestPersisted();
             const latestTs = latest ? (latest._savedAt || 0) : 0;
             const baseTs = base ? (base._savedAt || 0) : 0;
+            const latestResetAt = latest ? (latest._resetAt || 0) : 0;
+            const baseResetAt = base ? (base._resetAt || 0) : 0;
             let reconciled = false;
+            if (!replace && latest && latestResetAt > baseResetAt) {
+                // 其它标签页已执行重置：拒绝用过期内存恢复旧配置，直接同步为重置后的最新状态
+                this.data = latest;
+                this._baseSnapshot = JSON.parse(JSON.stringify(this.data));
+                this._hasLocalData = true;
+                if (!this.data.categories.some(c => c.id === this.state.catFilter)) {
+                    this.state.catFilter = this.data.categories[0].id;
+                }
+                this.renderLayout();
+                this.applyTheme();
+                return;
+            }
             if (!replace && latest && latestTs > baseTs) {
                 this.data = this.reconcileData(base, latest, candidate);
                 reconciled = true;
@@ -982,12 +998,20 @@ class NueTab {
         document.getElementById('btn-clear-cache').onclick = () => assetManager.clear();
         document.getElementById('btn-reset').onclick = () => {
             if (!confirm('重置?')) return;
-            localStorage.removeItem('nuetab_ult_data');
-            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                chrome.storage.local.remove(['nuetab_ult_data', 'nuetab_pending_shortcuts'], () => location.reload());
-            } else {
+            this.withStorageLock(async () => {
+                const { latest } = await this.readLatestPersisted();
+                const latestTs = latest ? (latest._savedAt || 0) : 0;
+                const resetTs = Math.max(Date.now(), latestTs + 1);
+                const fresh = JSON.parse(JSON.stringify(DEFAULT_DATA));
+                fresh._savedAt = resetTs;
+                fresh._resetAt = resetTs;
+                this.data = fresh;
+                await this.persistData(false, latestTs);
+                if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                    await new Promise((resolve) => chrome.storage.local.remove(['nuetab_pending_shortcuts'], resolve));
+                }
                 location.reload();
-            }
+            });
         };
         document.getElementById('btn-export').onclick = () => { const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(this.data)],{type:'application/json'})); a.download='backup.json'; a.click(); };
         document.getElementById('btn-import').onclick = () => document.getElementById('import-file').click();
@@ -1014,8 +1038,17 @@ class NueTab {
         this.bindSearchInput();
 
         window.addEventListener('storage', (e) => {
-            if (e.key !== 'nuetab_ult_data' || !e.newValue) return;
+            if (e.key !== 'nuetab_ult_data') return;
             this.withStorageLock(async () => {
+                if (!e.newValue) {
+                    this.data = JSON.parse(JSON.stringify(DEFAULT_DATA));
+                    this._baseSnapshot = JSON.parse(JSON.stringify(this.data));
+                    this._hasLocalData = false;
+                    this.state.catFilter = this.data.categories[0]?.id || 'all';
+                    this.renderLayout();
+                    this.applyTheme();
+                    return;
+                }
                 if (this.reloadLatestLocal()) {
                     this.renderLayout();
                     this.applyTheme();
