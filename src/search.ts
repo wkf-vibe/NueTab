@@ -1,7 +1,57 @@
 import { assetManager } from './assets';
 import type { AppContext } from './context';
 import { isSafeHttpUrl, uid } from './sanitize';
+import type { Engine } from './types';
 import { showConfirm, showToast } from './ui';
+
+const ENGINE_PREFIXES: Record<string, string> = {
+  g: 'google',
+  b: 'bing',
+  bd: 'baidu',
+};
+
+const DIRECT_DOMAIN_RE = /^(localhost(:\d+)?|([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?)(\/[^\s]*)?$/i;
+
+export type SearchResolution =
+  | { type: 'url'; targetUrl: string }
+  | { type: 'search'; engine: Engine; query: string }
+  | null;
+
+export function resolveSearchInput(
+  rawInput: string,
+  engines: Engine[],
+  currentEngineId: string
+): SearchResolution {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  // 1. 完整 http/https 网址直达
+  if (!/\s/.test(trimmed) && isSafeHttpUrl(trimmed)) {
+    return { type: 'url', targetUrl: trimmed };
+  }
+
+  // 2. 前缀临时切换搜索引擎（例如 "g typescript", "b firefox", "bd 天气"）
+  const prefixMatch = trimmed.match(/^([a-z]{1,3})\s+(.+)$/i);
+  if (prefixMatch) {
+    const mappedId = ENGINE_PREFIXES[prefixMatch[1].toLowerCase()];
+    if (mappedId) {
+      const targetEngine = engines.find((e) => e.id === mappedId);
+      if (targetEngine && isSafeHttpUrl(targetEngine.url)) {
+        return { type: 'search', engine: targetEngine, query: prefixMatch[2].trim() };
+      }
+    }
+  }
+
+  // 3. 裸域名 / localhost 直达（例如 "github.com", "localhost:3000"）
+  if (!/\s/.test(trimmed) && DIRECT_DOMAIN_RE.test(trimmed)) {
+    const proto = trimmed.toLowerCase().startsWith('localhost') ? 'http://' : 'https://';
+    return { type: 'url', targetUrl: `${proto}${trimmed}` };
+  }
+
+  const eng = engines.find((x) => x.id === currentEngineId) || engines[0];
+  if (!eng || !isSafeHttpUrl(eng.url)) return null;
+  return { type: 'search', engine: eng, query: trimmed };
+}
 
 export async function fetchSuggestions(engineId: string, query: string): Promise<string[]> {
   const q = encodeURIComponent(query);
@@ -99,8 +149,22 @@ export class SearchController {
     });
 
     inp.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       const box = document.getElementById('suggestions-box');
       const items = box ? Array.from(box.querySelectorAll<HTMLElement>('.suggestion-item')) : [];
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        if (this.ctx.data.engines.length > 1) {
+          const currIdx = this.ctx.data.engines.findIndex((x) => x.id === this.ctx.data.settings.currEngine);
+          const next = this.ctx.data.engines[(currIdx + 1) % this.ctx.data.engines.length];
+          this.ctx.data.settings.currEngine = next.id;
+          void this.ctx.save();
+          this.updateEngineIcon();
+          showToast(`搜索引擎：${next.name}`, 'info', 1400);
+          if (inp.value.trim()) inp.dispatchEvent(new Event('input'));
+        }
+        return;
+      }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (!items.length) return;
@@ -116,12 +180,12 @@ export class SearchController {
         if (this.ctx.state.suggIndex >= 0 && items[this.ctx.state.suggIndex]) {
           items[this.ctx.state.suggIndex].click();
         } else {
-          const eng =
-            this.ctx.data.engines.find((x) => x.id === this.ctx.data.settings.currEngine) ||
-            this.ctx.data.engines[0];
-          if (eng && isSafeHttpUrl(eng.url)) {
+          const resolved = resolveSearchInput(inp.value, this.ctx.data.engines, this.ctx.data.settings.currEngine);
+          if (resolved?.type === 'url') {
+            window.open(resolved.targetUrl, this.ctx.data.settings.linkTarget || '_self');
+          } else if (resolved?.type === 'search') {
             window.open(
-              eng.url.replace('%s', encodeURIComponent(inp.value)),
+              resolved.engine.url.replace('%s', encodeURIComponent(resolved.query)),
               this.ctx.data.settings.linkTarget || '_self'
             );
           }

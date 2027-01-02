@@ -24,6 +24,7 @@ class NueTabApp implements AppContext {
   };
 
   private clockTimer: ReturnType<typeof setTimeout> | null = null;
+  private sidebarSearchTimer: ReturnType<typeof setTimeout> | null = null;
   private localMutationSeq = 0;
   private search: SearchController;
   private weather: WeatherController;
@@ -192,10 +193,14 @@ class NueTabApp implements AppContext {
         input.type = 'text';
         input.className = 'search-input';
         input.id = 'search-input';
-        input.placeholder = '搜索... (按 / 快速聚焦)';
+        input.placeholder = '搜索或输入网址... (Tab 切换引擎)';
         input.autocomplete = 'off';
 
-        container.append(engineSelect, input);
+        const kbdHint = document.createElement('span');
+        kbdHint.className = 'search-kbd-hint';
+        kbdHint.textContent = '/';
+
+        container.append(engineSelect, input, kbdHint);
 
         const suggBox = document.createElement('div');
         suggBox.className = 'suggestions-box';
@@ -267,7 +272,19 @@ class NueTabApp implements AppContext {
     this.sidebar.open(mode);
   }
   closeSidebar(): void {
+    if (this.sidebarSearchTimer) {
+      clearTimeout(this.sidebarSearchTimer);
+      this.sidebarSearchTimer = null;
+    }
     this.sidebar.close();
+  }
+  private closeDrawer(): void {
+    document.getElementById('drawer-extended')?.classList.remove('open');
+    const drawerSearch = document.getElementById('drawer-search') as HTMLInputElement | null;
+    if (drawerSearch && drawerSearch.value) {
+      drawerSearch.value = '';
+      this.shortcuts.setDrawerQuery('');
+    }
   }
   openEditModal(id: string | null): void {
     this.shortcuts.openEditModal(id);
@@ -320,7 +337,7 @@ class NueTabApp implements AppContext {
     };
 
     on('bottom-trigger', () => document.getElementById('drawer-extended')?.classList.add('open'));
-    on('close-drawer-ext', () => document.getElementById('drawer-extended')?.classList.remove('open'));
+    on('close-drawer-ext', () => this.closeDrawer());
     on('btn-add', () => this.openEditModal(null));
     on('btn-settings', () => this.openSettingsTab('tab-general'));
     on('close-settings', () => document.getElementById('modal-settings')?.classList.remove('active'));
@@ -383,7 +400,7 @@ class NueTabApp implements AppContext {
         }
         const drawer = document.getElementById('drawer-extended');
         if (drawer?.classList.contains('open')) {
-          drawer.classList.remove('open');
+          this.closeDrawer();
         }
       }
     });
@@ -407,6 +424,52 @@ class NueTabApp implements AppContext {
 
     on('btn-close-shortcut', () => document.getElementById('modal-shortcut')?.classList.remove('active'));
     on('btn-save-shortcut', () => this.shortcuts.saveShortcut());
+
+    const modalShortcut = document.getElementById('modal-shortcut');
+    modalShortcut?.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!modalShortcut.classList.contains('active')) return;
+      if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+        e.preventDefault();
+        this.shortcuts.saveShortcut();
+      }
+    });
+
+    const modalEngine = document.getElementById('modal-engine');
+    modalEngine?.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!modalEngine.classList.contains('active')) return;
+      if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+        e.preventDefault();
+        this.search.saveEngine();
+      }
+    });
+
+    const modalCatEdit = document.getElementById('modal-cat-edit');
+    modalCatEdit?.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!modalCatEdit.classList.contains('active')) return;
+      if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+        e.preventDefault();
+        document.getElementById('btn-save-cat')?.click();
+      }
+    });
+
+    const drawerSearch = document.getElementById('drawer-search') as HTMLInputElement | null;
+    if (drawerSearch) {
+      drawerSearch.oninput = () => this.shortcuts.setDrawerQuery(drawerSearch.value);
+    }
+
+    const sidebarSearch = document.getElementById('sidebar-search') as HTMLInputElement | null;
+    if (sidebarSearch) {
+      sidebarSearch.oninput = () => {
+        if (this.sidebarSearchTimer) clearTimeout(this.sidebarSearchTimer);
+        this.sidebarSearchTimer = setTimeout(() => {
+          this.sidebarSearchTimer = null;
+          this.sidebar.setSearchQuery(sidebarSearch.value);
+        }, 120);
+      };
+    }
 
     const pickerSvgColor = document.getElementById('picker-svg-color') as HTMLInputElement | null;
     if (pickerSvgColor) {
@@ -442,7 +505,7 @@ class NueTabApp implements AppContext {
       if (!ext.classList.contains('open') && e.deltaY > 50) ext.classList.add('open');
       else if (ext.classList.contains('open') && e.deltaY < -50) {
         const body = ext.querySelector('.drawer-body');
-        if (body && body.scrollTop <= 0) ext.classList.remove('open');
+        if (body && body.scrollTop <= 0) this.closeDrawer();
       }
     });
 

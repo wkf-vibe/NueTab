@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NueTab",
-  "version": "1.2.1",
+  "version": "2.0.0",
   "description": "高度可自定义的新标签页，支持历史与收藏夹管理",
   "permissions": [
     "storage",

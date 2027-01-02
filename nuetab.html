@@ -29,7 +29,10 @@
     <div class="drawer-container theme-panel" id="drawer-extended">
         <div class="drawer-header">
             <div class="drawer-title">应用库</div>
-            <div class="drawer-close" id="close-drawer-ext">✕</div>
+            <div class="drawer-header-actions">
+                <input type="text" class="form-control inline-search" id="drawer-search" placeholder="过滤应用..." autocomplete="off">
+                <div class="drawer-close" id="close-drawer-ext" title="关闭 (Esc)">✕</div>
+            </div>
         </div>
         <div class="drawer-body">
             <div class="category-nav" id="category-tabs"></div>
@@ -48,7 +51,10 @@
             <div class="sidebar-content-col">
                 <div class="sidebar-header-main">
                     <span id="sidebar-content-title">内容</span>
-                    <div class="sidebar-close-btn" id="close-sidebar">✕</div>
+                    <div class="sidebar-close-btn" id="close-sidebar" title="关闭 (Esc)">✕</div>
+                </div>
+                <div class="sidebar-search-bar">
+                    <input type="text" class="form-control inline-search" id="sidebar-search" placeholder="搜索历史记录或书签..." autocomplete="off">
                 </div>
                 <div class="sidebar-breadcrumb" id="sidebar-crumb" style="display:none;"></div>
                 <div id="sidebar-content-list"></div>
@@ -58,8 +64,8 @@
 
     <!-- 操作按钮 -->
     <div class="action-buttons">
-        <div class="fab" id="btn-add">+</div>
-        <div class="fab" id="btn-settings">⚙</div>
+        <div class="fab" id="btn-add" title="添加快捷方式">+</div>
+        <div class="fab" id="btn-settings" title="设置">⚙</div>
     </div>
 
     <!-- 侧边栏右键菜单 -->
@@ -106,6 +112,10 @@
                                 <div style="display:flex; align-items:center; gap:10px;">
                                     <input type="checkbox" id="weather-show-toggle">
                                     <span>显示天气组件</span>
+                                </div>
+                                <div style="display:flex; align-items:center; gap:10px;">
+                                    <input type="checkbox" id="hide-labels-toggle">
+                                    <span>简洁模式（隐藏主页图标文字，悬停显示）</span>
                                 </div>
                             </div>
                         </div>
@@ -164,14 +174,14 @@
                             </select>
                         </div>
                         <div class="form-group">
-                            <label>背景模糊</label>
+                            <label class="range-label"><span>背景模糊</span><span class="range-val" id="val-bg-blur">0px</span></label>
                             <input type="range" min="0" max="50" id="bg-blur">
                         </div>
                         <hr style="border:0; border-top:1px solid var(--theme-border); margin:20px 0;">
-                        <div class="form-group"><label>页面左右边距</label><input type="range" min="0" max="20" id="page-pad-h"></div>
-                        <div class="form-group"><label>组件垂直间距</label><input type="range" min="1" max="10" id="widget-gap"></div>
-                        <div class="form-group"><label>图标网格内边距</label><input type="range" min="0" max="100" id="grid-padding"></div>
-                        <div class="form-group"><label>网格列数</label><input type="range" min="3" max="10" id="grid-cols"></div>
+                        <div class="form-group"><label class="range-label"><span>页面左右边距</span><span class="range-val" id="val-page-pad-h">5vw</span></label><input type="range" min="0" max="20" id="page-pad-h"></div>
+                        <div class="form-group"><label class="range-label"><span>组件垂直间距</span><span class="range-val" id="val-widget-gap">4vh</span></label><input type="range" min="1" max="10" id="widget-gap"></div>
+                        <div class="form-group"><label class="range-label"><span>图标网格内边距</span><span class="range-val" id="val-grid-padding">0px</span></label><input type="range" min="0" max="100" id="grid-padding"></div>
+                        <div class="form-group"><label class="range-label"><span>网格列数</span><span class="range-val" id="val-grid-cols">6</span></label><input type="range" min="3" max="10" id="grid-cols"></div>
                     </div>
                     <!-- 样式 -->
                     <div id="tab-style" class="settings-tab" data-title="样式与颜色">
@@ -192,10 +202,11 @@
                             <div style="font-size:0.8rem;color:var(--theme-subtext);margin-bottom:5px">使用 {domain} 代表域名。</div>
                             <input type="text" class="form-control" id="icon-source-pattern" placeholder="例如: https://icons.duckduckgo.com/ip3/{domain}.ico">
                         </div>
-                        <div class="form-group"><label>组件圆角</label><input type="range" min="0" max="30" id="search-radius"></div>
-                        <div class="form-group"><label>图标背景圆角</label><input type="range" min="0" max="32" id="icon-radius"></div>
-                        <div class="form-group"><label>图标背景不透明度</label><input type="range" min="0" max="100" id="icon-opacity"></div>
+                        <div class="form-group"><label class="range-label"><span>组件圆角</span><span class="range-val" id="val-search-radius">18px</span></label><input type="range" min="0" max="30" id="search-radius"></div>
+                        <div class="form-group"><label class="range-label"><span>图标背景圆角</span><span class="range-val" id="val-icon-radius">20px</span></label><input type="range" min="0" max="32" id="icon-radius"></div>
+                        <div class="form-group"><label class="range-label"><span>图标背景不透明度</span><span class="range-val" id="val-icon-opacity">20%</span></label><input type="range" min="0" max="100" id="icon-opacity"></div>
                         <hr style="border:0; border-top:1px solid var(--theme-border); margin:20px 0;">
+                        <div class="form-group"><label>全局强调色 (Accent)</label><div class="form-row"><input type="text" class="form-control" id="col-accent"><input type="color" id="picker-accent"></div></div>
                         <div class="form-group"><label>时间字体颜色</label><div class="form-row"><input type="text" class="form-control" id="col-time"><input type="color" id="picker-time"></div></div>
                         <div class="form-group"><label>日期字体颜色</label><div class="form-row"><input type="text" class="form-control" id="col-date"><input type="color" id="picker-date"></div></div>
                         <div class="form-group"><label>天气字体颜色</label><div class="form-row"><input type="text" class="form-control" id="col-weather"><input type="color" id="picker-weather"></div></div>
@@ -237,7 +248,7 @@
                                 <a href="https://github.com/wkf-vibe/NueTab" target="_blank" rel="noopener noreferrer" style="color:var(--accent-color); text-decoration:none; word-break:break-all;">https://github.com/wkf-vibe/NueTab</a>
                             </div>
                             <div style="margin-top:40px; color:var(--theme-subtext); font-size:0.8rem;">
-                                Version 1.2.1
+                                Version 2.0.0
                             </div>
                         </div>
                     </div>
@@ -267,7 +278,7 @@
                     <div class="form-row"><input type="text" class="form-control" id="item-svg-color"><input type="color" id="picker-svg-color"></div>
                 </div>
                 <div class="form-group" style="flex:1">
-                    <label>SVG 图标大小 (%)</label>
+                    <label class="range-label"><span>SVG 图标大小</span><span class="range-val" id="val-item-svg-size">60%</span></label>
                     <div style="display:flex;align-items:center;height:42px;"><input type="range" min="10" max="100" id="item-svg-size"></div>
                 </div>
             </div>
@@ -286,6 +297,7 @@
             </div>
 
             <div style="display:flex; gap:10px; margin-top:20px;">
+                <button class="btn btn-danger" id="btn-delete-shortcut" style="display:none">删除</button>
                 <button class="btn btn-secondary" style="flex:1" id="btn-close-shortcut">取消</button>
                 <button class="btn btn-primary" style="flex:1" id="btn-save-shortcut">保存</button>
             </div>

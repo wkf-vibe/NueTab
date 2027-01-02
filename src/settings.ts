@@ -156,6 +156,7 @@ export class SettingsController {
       ['icon-opacity', 'iconOpacity'],
       ['link-target', 'linkTarget'],
       ['icon-source-pattern', 'iconSource'],
+      ['col-accent', 'accentColor'],
       ['col-time', 'timeColor'],
       ['col-date', 'dateColor'],
       ['col-weather', 'weatherColor'],
@@ -165,6 +166,30 @@ export class SettingsController {
       const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
       if (el) el.value = String(s[key] ?? '');
     }
+
+    const syncRangeLabels: Array<[string, string]> = [
+      ['val-bg-blur', `${s.bgBlur}px`],
+      ['val-page-pad-h', `${s.pagePadH}vw`],
+      ['val-widget-gap', `${s.widgetGap}vh`],
+      ['val-grid-padding', `${s.gridPadding}px`],
+      ['val-grid-cols', `${s.gridCols}`],
+      ['val-search-radius', `${s.searchRadius}px`],
+      ['val-icon-radius', `${s.iconRadius}px`],
+      ['val-icon-opacity', `${s.iconOpacity}%`],
+    ];
+    for (const [id, text] of syncRangeLabels) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+
+    const pickerAccent = document.getElementById('picker-accent') as HTMLInputElement | null;
+    if (pickerAccent && /^#[0-9a-fA-F]{6}$/.test(s.accentColor)) {
+      pickerAccent.value = s.accentColor;
+    }
+
+    document.body.classList.toggle('hide-shortcut-labels', Boolean(s.hideShortcutLabels));
+    const hideLabelsToggle = document.getElementById('hide-labels-toggle') as HTMLInputElement | null;
+    if (hideLabelsToggle) hideLabelsToggle.checked = Boolean(s.hideShortcutLabels);
 
     const sugToggle = document.getElementById('search-sug') as HTMLInputElement | null;
     if (sugToggle) sugToggle.checked = s.searchSuggestions;
@@ -238,12 +263,16 @@ export class SettingsController {
       if (el) el.onchange = () => this.updateSetting(prop, el.value as Settings[K]);
     };
 
-    const bindRange = <K extends keyof Settings>(id: string, prop: K) => {
+    const bindRange = <K extends keyof Settings>(id: string, prop: K, valId?: string, unit = '') => {
       const el = document.getElementById(id) as HTMLInputElement | null;
       if (!el) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
       el.oninput = () => {
         const num = Number(el.value);
+        if (valId) {
+          const valEl = document.getElementById(valId);
+          if (valEl) valEl.textContent = `${num}${unit}`;
+        }
         clearTimeout(timer);
         timer = setTimeout(() => this.updateSetting(prop, num as Settings[K]), 150);
       };
@@ -258,24 +287,35 @@ export class SettingsController {
     bindSelect('icon-source-pattern', 'iconSource');
     bindSelect('bg-value', 'bgValue');
 
-    bindRange('bg-blur', 'bgBlur');
-    bindRange('page-pad-h', 'pagePadH');
-    bindRange('widget-gap', 'widgetGap');
-    bindRange('grid-padding', 'gridPadding');
-    bindRange('grid-cols', 'gridCols');
-    bindRange('search-radius', 'searchRadius');
-    bindRange('icon-radius', 'iconRadius');
-    bindRange('icon-opacity', 'iconOpacity');
+    bindRange('bg-blur', 'bgBlur', 'val-bg-blur', 'px');
+    bindRange('page-pad-h', 'pagePadH', 'val-page-pad-h', 'vw');
+    bindRange('widget-gap', 'widgetGap', 'val-widget-gap', 'vh');
+    bindRange('grid-padding', 'gridPadding', 'val-grid-padding', 'px');
+    bindRange('grid-cols', 'gridCols', 'val-grid-cols', '');
+    bindRange('search-radius', 'searchRadius', 'val-search-radius', 'px');
+    bindRange('icon-radius', 'iconRadius', 'val-icon-radius', 'px');
+    bindRange('icon-opacity', 'iconOpacity', 'val-icon-opacity', '%');
 
     const sugCheck = document.getElementById('search-sug') as HTMLInputElement | null;
     if (sugCheck) sugCheck.onchange = () => this.updateSetting('searchSuggestions', sugCheck.checked);
     const wthCheck = document.getElementById('weather-show-toggle') as HTMLInputElement | null;
     if (wthCheck) wthCheck.onchange = () => this.updateSetting('showWeather', wthCheck.checked);
+    const hideLabelsCheck = document.getElementById('hide-labels-toggle') as HTMLInputElement | null;
+    if (hideLabelsCheck) hideLabelsCheck.onchange = () => this.updateSetting('hideShortcutLabels', hideLabelsCheck.checked);
 
-    const bindColor = (txtId: string, pickId: string, prop: 'timeColor' | 'dateColor' | 'weatherColor') => {
+    const bindColor = (txtId: string, pickId: string, prop: 'accentColor' | 'timeColor' | 'dateColor' | 'weatherColor') => {
       const txt = document.getElementById(txtId) as HTMLInputElement | null;
       const pick = document.getElementById(pickId) as HTMLInputElement | null;
-      if (txt) txt.onchange = () => this.updateSetting(prop, txt.value);
+      if (txt) {
+        txt.onchange = () => {
+          if (!isSafeCssColorValue(txt.value)) {
+            showToast('颜色格式不合法', 'error');
+            txt.value = this.ctx.data.settings[prop];
+            return;
+          }
+          this.updateSetting(prop, txt.value);
+        };
+      }
       if (pick) {
         pick.onchange = () => {
           if (txt) txt.value = pick.value;
@@ -283,6 +323,7 @@ export class SettingsController {
         };
       }
     };
+    bindColor('col-accent', 'picker-accent', 'accentColor');
     bindColor('col-time', 'picker-time', 'timeColor');
     bindColor('col-date', 'picker-date', 'dateColor');
     bindColor('col-weather', 'picker-weather', 'weatherColor');

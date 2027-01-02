@@ -10,7 +10,14 @@ const ALL_GRID_SVG =
 const DEFAULT_CAT_SVG = '<svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="12" r="10"/></svg>';
 
 export class ShortcutsController {
+  private drawerQuery = '';
+
   constructor(private ctx: AppContext) {}
+
+  setDrawerQuery(q: string): void {
+    this.drawerQuery = q.trim().toLowerCase();
+    this.renderExtendedList();
+  }
 
   renderShortcuts(): void {
     const grid = document.getElementById('main-grid');
@@ -215,12 +222,19 @@ export class ShortcutsController {
     if (!container) return;
     container.textContent = '';
 
+    const matchQuery = (i: Shortcut) =>
+      !this.drawerQuery ||
+      i.name.toLowerCase().includes(this.drawerQuery) ||
+      i.url.toLowerCase().includes(this.drawerQuery);
+
     if (this.ctx.state.catFilter === 'all') {
+      let totalMatched = 0;
       this.ctx.data.categories.forEach((cat) => {
         const items = this.ctx.data.shortcuts.filter(
-          (i) => (i.loc === 'extended' || i.loc === 'both') && i.cat === cat.id
+          (i) => (i.loc === 'extended' || i.loc === 'both') && i.cat === cat.id && matchQuery(i)
         );
         if (items.length > 0) {
+          totalMatched += items.length;
           const title = document.createElement('div');
           title.className = 'drawer-section-title';
           title.textContent = cat.name;
@@ -232,14 +246,27 @@ export class ShortcutsController {
           container.appendChild(grid);
         }
       });
+      if (this.drawerQuery && totalMatched === 0) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'padding:30px;color:var(--theme-subtext);text-align:center';
+        empty.textContent = '未找到匹配的应用';
+        container.appendChild(empty);
+      }
     } else {
       const grid = document.createElement('div');
       grid.className = 'ext-grid';
       const items = this.ctx.data.shortcuts.filter(
-        (i) => (i.loc === 'extended' || i.loc === 'both') && i.cat === this.ctx.state.catFilter
+        (i) => (i.loc === 'extended' || i.loc === 'both') && i.cat === this.ctx.state.catFilter && matchQuery(i)
       );
-      this.appendItemsToGrid(grid, items);
-      container.appendChild(grid);
+      if (this.drawerQuery && items.length === 0) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'padding:30px;color:var(--theme-subtext);text-align:center';
+        empty.textContent = '当前分类下未找到匹配的应用';
+        container.appendChild(empty);
+      } else {
+        this.appendItemsToGrid(grid, items);
+        container.appendChild(grid);
+      }
     }
   }
 
@@ -342,7 +369,20 @@ export class ShortcutsController {
     (document.getElementById('item-url') as HTMLInputElement).value = item ? item.url : '';
     (document.getElementById('item-icon') as HTMLInputElement).value = item ? item.icon : '';
     (document.getElementById('item-svg-color') as HTMLInputElement).value = item ? item.iconColor || '' : '';
-    (document.getElementById('item-svg-size') as HTMLInputElement).value = String(item ? item.svgSize || 60 : 60);
+    const svgSizeVal = item ? item.svgSize || 60 : 60;
+    const svgSizeInput = document.getElementById('item-svg-size') as HTMLInputElement;
+    svgSizeInput.value = String(svgSizeVal);
+    const svgSizeLbl = document.getElementById('val-item-svg-size');
+    if (svgSizeLbl) svgSizeLbl.textContent = `${svgSizeVal}%`;
+    svgSizeInput.oninput = () => {
+      if (svgSizeLbl) svgSizeLbl.textContent = `${svgSizeInput.value}%`;
+    };
+
+    const delBtn = document.getElementById('btn-delete-shortcut') as HTMLButtonElement | null;
+    if (delBtn) {
+      delBtn.style.display = item ? 'inline-block' : 'none';
+      delBtn.onclick = item ? () => void this.deleteShortcutById(item.id) : null;
+    }
 
     const loc: ShortcutLoc = item ? item.loc : 'main';
     (document.getElementById('chk-loc-main') as HTMLInputElement).checked = loc === 'main' || loc === 'both';
@@ -350,6 +390,20 @@ export class ShortcutsController {
 
     if (item && cats) cats.value = item.cat;
     document.getElementById('modal-shortcut')?.classList.add('active');
+  }
+
+  async deleteShortcutById(id: string): Promise<void> {
+    const ok = await showConfirm('确定删除此快捷方式吗？', { danger: true, confirmText: '删除' });
+    if (!ok) return;
+    const idx = this.ctx.data.shortcuts.findIndex((s) => s.id === id);
+    if (idx > -1) {
+      this.ctx.data.shortcuts.splice(idx, 1);
+      await this.ctx.save();
+      this.renderShortcuts();
+      this.renderExtendedList();
+      document.getElementById('modal-shortcut')?.classList.remove('active');
+      showToast('已删除快捷方式', 'info');
+    }
   }
 
   saveShortcut(): void {

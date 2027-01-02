@@ -157,13 +157,13 @@ export function hasHistoryApi(): boolean {
   return Boolean(api?.history);
 }
 
-export function historySearch(maxResults = 100): Promise<HistoryItem[]> {
+export function historySearch(maxResults = 100, text = ''): Promise<HistoryItem[]> {
   const api = getExtApi();
   if (!api?.history?.search) return Promise.resolve([]);
   if (g.browser?.history?.search) {
-    return g.browser.history.search({ text: '', maxResults });
+    return g.browser.history.search({ text, maxResults });
   }
-  return chromeCallbackPromise<HistoryItem[]>((cb) => api.history.search({ text: '', maxResults }, cb), []);
+  return chromeCallbackPromise<HistoryItem[]>((cb) => api.history.search({ text, maxResults }, cb), []);
 }
 
 export function historyDeleteUrl(url: string): Promise<void> {

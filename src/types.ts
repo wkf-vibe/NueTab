@@ -13,6 +13,12 @@ export interface WeatherConfig {
   lon: number;
 }
 
+export interface WeatherCache extends WeatherConfig {
+  temperature: number;
+  weathercode: number;
+  updatedAt: number;
+}
+
 export interface Settings {
   gridCols: number;
   iconRadius: number;
@@ -31,6 +37,7 @@ export interface Settings {
   searchRadius: number;
   searchSuggestions: boolean;
   showWeather: boolean;
+  hideShortcutLabels: boolean;
   iconSource: string;
   timeColor: string;
   dateColor: string;
