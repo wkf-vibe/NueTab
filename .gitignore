@@ -1,4 +1,7 @@
 dist/
+node_modules/
+.tmp-tests/
 captures/
 .claude/settings.local.json
 *.zip
+

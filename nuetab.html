@@ -152,7 +152,7 @@
                             <div class="form-row" id="bg-val-wrapper">
                                 <input type="text" class="form-control" id="bg-value" placeholder="URL / 颜色代码">
                                 <button class="btn btn-upload" id="btn-upload-bg">上传</button>
-                                <input type="file" id="bg-file" accept="image/*">
+                                <input type="file" id="bg-file" accept="image/*,video/*">
                             </div>
                         </div>
                         <div class="form-group">
@@ -175,6 +175,10 @@
                     </div>
                     <!-- 样式 -->
                     <div id="tab-style" class="settings-tab" data-title="样式与颜色">
+                        <div class="form-group">
+                            <label>一键主题预设</label>
+                            <div id="theme-presets-list" class="presets-grid"></div>
+                        </div>
                         <div class="form-group">
                             <label>全局主题样式</label>
                             <select class="form-control" id="search-style">
@@ -230,7 +234,7 @@
                             
                             <div style="background:var(--theme-input-bg); padding:20px; border-radius:12px; border:1px solid var(--theme-border); display:inline-block; text-align:left;">
                                 <div style="margin-bottom:10px;"><strong>GitHub 仓库:</strong></div>
-                                <a href="https://github.com/wuko233/nuetab" target="_blank" style="color:var(--accent-color); text-decoration:none; word-break:break-all;">https://github.com/wuko233/nuetab</a>
+                                <a href="https://github.com/wkf-vibe/NueTab" target="_blank" rel="noopener noreferrer" style="color:var(--accent-color); text-decoration:none; word-break:break-all;">https://github.com/wkf-vibe/NueTab</a>
                             </div>
                             <div style="margin-top:40px; color:var(--theme-subtext); font-size:0.8rem;">
                                 Version 1.2.1
