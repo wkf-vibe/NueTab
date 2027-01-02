@@ -19,8 +19,6 @@
     }
   },
   "host_permissions": [
-    "https://sp0.baidu.com/*",
-    "https://suggestion.baidu.com/*",
     "https://www.baidu.com/*",
     "https://suggestqueries.google.com/*",
     "https://api.bing.com/*",
@@ -35,9 +33,6 @@
     "scripts": ["background.js"]
   },
   "chrome_url_overrides": {
-    "newtab": "nuetab.html"
-  },
-  "browser_url_overrides": {
     "newtab": "nuetab.html"
   },
   "browser_specific_settings": {

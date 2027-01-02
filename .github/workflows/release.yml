@@ -27,9 +27,16 @@ jobs:
       - name: Verify and build extension
         run: npm run verify
 
-      - name: Get version
+      - name: Get version and verify tag matches package.json
         id: get_version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+        run: |
+          VERSION="${GITHUB_REF#refs/tags/}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "${VERSION#v}" != "$PKG_VERSION" ]; then
+            echo "Tag version ($VERSION) does not match package.json ($PKG_VERSION)"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Create ZIP package from dist
         run: |

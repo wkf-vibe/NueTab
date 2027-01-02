@@ -1,17 +1,19 @@
 import { assetManager } from './assets';
 import type { AppContext } from './context';
-import { uid } from './sanitize';
+import { isSafeHttpUrl, uid } from './sanitize';
 import { showConfirm, showToast } from './ui';
 
 export async function fetchSuggestions(engineId: string, query: string): Promise<string[]> {
   const q = encodeURIComponent(query);
   if (engineId === 'google') {
     const res = await fetch(`https://suggestqueries.google.com/complete/search?client=firefox&q=${q}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return Array.isArray(data) && Array.isArray(data[1]) ? (data[1] as string[]) : [];
   }
   if (engineId === 'bing') {
     const res = await fetch(`https://api.bing.com/osjson.aspx?query=${q}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return Array.isArray(data) && Array.isArray(data[1]) ? (data[1] as string[]) : [];
   }
@@ -19,6 +21,7 @@ export async function fetchSuggestions(engineId: string, query: string): Promise
     const res = await fetch(`https://www.baidu.com/sugrec?prod=pc&wd=${q}&cb=callback`, {
       headers: { Accept: 'application/json, text/javascript, */*; q=0.01' },
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
     const m = text.match(/callback\((\{[\s\S]*\})\)/);
     if (!m) return [];
@@ -116,7 +119,7 @@ export class SearchController {
           const eng =
             this.ctx.data.engines.find((x) => x.id === this.ctx.data.settings.currEngine) ||
             this.ctx.data.engines[0];
-          if (eng) {
+          if (eng && isSafeHttpUrl(eng.url)) {
             window.open(
               eng.url.replace('%s', encodeURIComponent(inp.value)),
               this.ctx.data.settings.linkTarget || '_self'
@@ -200,7 +203,7 @@ export class SearchController {
           const eng =
             this.ctx.data.engines.find((x) => x.id === this.ctx.data.settings.currEngine) ||
             this.ctx.data.engines[0];
-          if (eng) {
+          if (eng && isSafeHttpUrl(eng.url)) {
             window.open(
               eng.url.replace('%s', encodeURIComponent(text)),
               this.ctx.data.settings.linkTarget || '_self'
@@ -249,6 +252,10 @@ export class SearchController {
     const icon = (document.getElementById('eng-icon') as HTMLInputElement).value.trim();
     if (!name || !url) {
       showToast('请填写引擎名称与搜索 URL', 'error');
+      return;
+    }
+    if (!isSafeHttpUrl(url)) {
+      showToast('搜索 URL 必须以 http:// 或 https:// 开头', 'error');
       return;
     }
     const obj = { id: id || `eng${uid()}`, name, url, icon };

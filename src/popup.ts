@@ -1,15 +1,9 @@
 import { runtimeGetURL, runtimeSendMessage, tabsCreate, tabsQueryActive } from './browser';
-import { uid } from './sanitize';
+import { isSafeHttpUrl, uid } from './sanitize';
 import type { IncomingShortcut, ShortcutLoc } from './types';
 
-function isRestrictedUrl(url: string): boolean {
-  return (
-    url.startsWith('chrome://') ||
-    url.startsWith('chrome-extension://') ||
-    url.startsWith('moz-extension://') ||
-    url.startsWith('about:') ||
-    url.startsWith('edge://')
-  );
+function isAllowedTabUrl(url: string): boolean {
+  return isSafeHttpUrl(url);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -28,7 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const addShortcut = async (tab: { url?: string; title?: string }, location: ShortcutLoc) => {
     const url = tab.url || '';
     const title = tab.title || 'Untitled';
-    if (!url || isRestrictedUrl(url)) {
+    if (!url || !isAllowedTabUrl(url)) {
       showStatus('无法添加此页面', 'error');
       return;
     }

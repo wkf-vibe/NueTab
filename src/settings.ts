@@ -1,11 +1,14 @@
 import { assetManager } from './assets';
 import type { AppContext } from './context';
 import { THEME_PRESETS } from './presets';
+import { isSafeCssColorValue } from './sanitize';
 import { storageRepo, validateImportedJson } from './storage';
 import type { Settings } from './types';
 import { showConfirm, showToast } from './ui';
 
 export class SettingsController {
+  private themeApplySeq = 0;
+
   constructor(private ctx: AppContext) {}
 
   openTab(tabId: string): void {
@@ -171,27 +174,50 @@ export class SettingsController {
     const bg = document.getElementById('bg-layer');
     const vid = document.getElementById('video-bg') as HTMLVideoElement | null;
     if (bg && vid) {
-      vid.style.display = 'none';
+      const seq = ++this.themeApplySeq;
+      const stopVideo = () => {
+        vid.pause();
+        vid.style.display = 'none';
+        if (vid.hasAttribute('src')) {
+          vid.removeAttribute('src');
+          vid.load();
+        }
+      };
+
       bg.style.backgroundImage = 'none';
-      bg.style.background = '#050505';
+      bg.style.backgroundColor = '#050505';
+      bg.style.backgroundPosition = 'center';
+      bg.style.backgroundRepeat = s.bgFit === 'repeat' ? 'repeat' : 'no-repeat';
       bg.style.backgroundSize = s.bgFit === 'repeat' ? 'auto' : s.bgFit;
 
       if (s.bgType === 'color') {
-        bg.style.background = s.bgValue || '#111';
+        stopVideo();
+        bg.style.background = isSafeCssColorValue(s.bgValue) && s.bgValue.trim() ? s.bgValue : '#111';
       } else if (s.bgType === 'image' && s.bgValue) {
+        stopVideo();
         const resolved = await assetManager.resolveUrl(s.bgValue);
-        if (resolved) {
-          bg.style.backgroundImage = `url("${resolved.replace(/"/g, '\\"')}")`;
+        if (seq !== this.themeApplySeq) return;
+        if (resolved && !/[\r\n]/.test(resolved)) {
+          const escaped = resolved.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          bg.style.backgroundImage = `url("${escaped}")`;
         }
       } else if (s.bgType === 'bing') {
+        stopVideo();
         bg.style.backgroundImage =
           "url('https://bing.biturl.top/?resolution=1920&format=image&index=0&mkt=zh-CN')";
       } else if (s.bgType === 'video' && s.bgValue) {
         const resolved = await assetManager.resolveUrl(s.bgValue);
+        if (seq !== this.themeApplySeq) return;
         if (resolved) {
-          vid.src = resolved;
+          if (vid.src !== resolved) {
+            vid.src = resolved;
+          }
           vid.style.display = 'block';
+        } else {
+          stopVideo();
         }
+      } else {
+        stopVideo();
       }
     }
   }
@@ -363,7 +389,7 @@ export class SettingsController {
               return;
             }
             this.ctx.data = validated;
-            await this.ctx.save();
+            await this.ctx.save({ replace: true });
             showToast('配置已导入，即将刷新', 'success');
             setTimeout(() => location.reload(), 500);
           } catch {

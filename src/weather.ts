@@ -12,6 +12,7 @@ export class WeatherController {
       const res = await fetch(
         `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=zh&format=json`
       );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as {
         results?: Array<{ name: string; latitude: number; longitude: number }>;
       };
@@ -41,6 +42,7 @@ export class WeatherController {
       const res = await fetch(
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`
       );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = (await res.json()) as {
         current_weather?: { temperature: number; weathercode: number };
       };

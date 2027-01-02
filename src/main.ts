@@ -1,10 +1,13 @@
+import { assetManager } from './assets';
 import type { AppContext, AppState } from './context';
+import { isSafeHttpUrl } from './sanitize';
 import { SearchController } from './search';
 import { SettingsController } from './settings';
 import { ShortcutsController } from './shortcuts';
 import { SidebarController } from './sidebar';
 import { cloneDefaultData, DEFAULT_DATA, storageRepo } from './storage';
 import type { NueTabData, Shortcut, WidgetId } from './types';
+import { showToast } from './ui';
 import { WeatherController } from './weather';
 
 class NueTabApp implements AppContext {
@@ -21,6 +24,7 @@ class NueTabApp implements AppContext {
   };
 
   private clockTimer: ReturnType<typeof setTimeout> | null = null;
+  private localMutationSeq = 0;
   private search: SearchController;
   private weather: WeatherController;
   private sidebar: SidebarController;
@@ -54,7 +58,10 @@ class NueTabApp implements AppContext {
 
     storageRepo.subscribe(
       (nextData) => {
-        if (nextData._savedAt > this.data._savedAt || nextData._resetAt > this.data._resetAt) {
+        const isReset = nextData._resetAt > this.data._resetAt;
+        if (nextData._savedAt > this.data._savedAt || isReset) {
+          if (isReset) assetManager.revokeCache();
+          this.localMutationSeq++;
           this.data = nextData;
           if (!this.data.categories.some((c) => c.id === this.state.catFilter)) {
             this.state.catFilter = this.data.categories[0]?.id || 'all';
@@ -65,16 +72,36 @@ class NueTabApp implements AppContext {
       },
       () => {
         void storageRepo.load().then(({ data }) => {
-          this.data = data;
-          this.renderShortcuts();
-          this.renderExtendedList();
+          if (data._savedAt >= this.data._savedAt) {
+            this.localMutationSeq++;
+            this.data = data;
+            this.renderShortcuts();
+            this.renderExtendedList();
+          }
         });
       }
     );
   }
 
-  async save(): Promise<void> {
-    this.data = await storageRepo.save(this.data);
+  async save(options?: { replace?: boolean }): Promise<void> {
+    const seq = ++this.localMutationSeq;
+    const { data: saved, resetAborted } = await storageRepo.save(this.data, options);
+    if (resetAborted) {
+      assetManager.revokeCache();
+      this.localMutationSeq++;
+      this.data = saved;
+      if (!this.data.categories.some((c) => c.id === this.state.catFilter)) {
+        this.state.catFilter = this.data.categories[0]?.id || 'all';
+      }
+      this.renderLayout();
+      void this.applyTheme();
+      return;
+    }
+    // 仅在期间无更新本地修改时回写时间戳，避免旧快照覆盖后续并发修改
+    if (seq === this.localMutationSeq) {
+      this.data._savedAt = saved._savedAt;
+      this.data._resetAt = saved._resetAt;
+    }
   }
 
   getIconUrl(pageUrl: string): string | null {
@@ -89,6 +116,10 @@ class NueTabApp implements AppContext {
   }
 
   openLink(url: string): void {
+    if (!isSafeHttpUrl(url)) {
+      showToast('不支持打开此协议的链接', 'error');
+      return;
+    }
     window.open(url, this.data.settings.linkTarget || '_self');
   }
 
@@ -200,6 +231,7 @@ class NueTabApp implements AppContext {
       });
 
       div.addEventListener('dragend', () => {
+        this.state.widgetDragSrc = null;
         this.data.settings.layoutOrder = Array.from(root.children).map((el) => el.id as WidgetId);
         void this.save();
       });

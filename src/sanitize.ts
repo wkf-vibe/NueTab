@@ -126,10 +126,22 @@ export function isSafeImageUrl(url: unknown): url is string {
   );
 }
 
+export function isSafeHttpUrl(url: unknown): url is string {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  const u = url.trim();
+  return u.startsWith('https://') || u.startsWith('http://');
+}
+
 export function isSafeLinkUrl(url: unknown): url is string {
   if (typeof url !== 'string' || !url.trim()) return false;
   const u = url.trim();
   return u.startsWith('https://') || u.startsWith('http://') || u.startsWith('ext://');
+}
+
+export function isSafeCssColorValue(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  if (!val.trim()) return true;
+  return !/url\s*\(|expression\s*\(|javascript:|[;{}\r\n]/i.test(val);
 }
 
 export function uid(): string {

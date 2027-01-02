@@ -22,6 +22,8 @@ const FOLDER_SVG =
 
 export class SidebarController {
   private bookmarkRootId: string | null = null;
+  private navSeq = 0;
+  private contentSeq = 0;
 
   constructor(private ctx: AppContext) {}
 
@@ -56,6 +58,7 @@ export class SidebarController {
   }
 
   private async renderNav(activeMode: 'history' | 'bookmarks'): Promise<void> {
+    const seq = ++this.navSeq;
     const navList = document.getElementById('sidebar-nav-list');
     if (!navList) return;
     navList.textContent = '';
@@ -79,12 +82,14 @@ export class SidebarController {
     if (hasBookmarksApi()) {
       try {
         const tree = await bookmarksGetTree();
+        if (seq !== this.navSeq) return;
         const root = tree[0];
         if (root) {
           this.bookmarkRootId = root.id;
           const renderFolders = (node: BookmarkNode, depth: number) => {
             if (!Array.isArray(node.children)) return;
             node.children.forEach((child) => {
+              if (child.type === 'separator') return;
               if (!child.url && child.title) {
                 const div = document.createElement('div');
                 div.className = 'nav-item';
@@ -110,15 +115,17 @@ export class SidebarController {
       }
     }
 
+    if (seq !== this.navSeq) return;
     if (activeMode === 'history') {
       await this.loadHistoryContent();
     } else {
       const rootId = await this.resolveBookmarkRootId();
-      if (rootId) await this.loadBookmarksContent(rootId);
+      if (seq === this.navSeq && rootId) await this.loadBookmarksContent(rootId);
     }
   }
 
   private async loadHistoryContent(): Promise<void> {
+    const seq = ++this.contentSeq;
     const titleEl = document.getElementById('sidebar-content-title');
     const crumbEl = document.getElementById('sidebar-crumb');
     const list = document.getElementById('sidebar-content-list');
@@ -132,7 +139,14 @@ export class SidebarController {
       return;
     }
 
-    const results = await historySearch(100);
+    let results;
+    try {
+      results = await historySearch(100);
+    } catch {
+      if (seq === this.contentSeq) list.textContent = '历史记录加载失败';
+      return;
+    }
+    if (seq !== this.contentSeq) return;
     list.textContent = '';
     if (!results.length) {
       const empty = document.createElement('div');
@@ -188,6 +202,7 @@ export class SidebarController {
   }
 
   private async loadBookmarksContent(folderId: string): Promise<void> {
+    const seq = ++this.contentSeq;
     const titleEl = document.getElementById('sidebar-content-title');
     const crumb = document.getElementById('sidebar-crumb');
     const list = document.getElementById('sidebar-content-list');
@@ -201,7 +216,15 @@ export class SidebarController {
       return;
     }
 
-    const nodes = await bookmarksGetSubTree(folderId);
+    let nodes: BookmarkNode[];
+    try {
+      nodes = await bookmarksGetSubTree(folderId);
+    } catch {
+      if (seq === this.contentSeq) list.textContent = '无法读取该目录';
+      return;
+    }
+    if (seq !== this.contentSeq) return;
+
     const node = nodes[0];
     if (!node) {
       list.textContent = '无法读取该目录';
@@ -211,7 +234,8 @@ export class SidebarController {
     this.updateBreadcrumb(node);
     list.textContent = '';
 
-    const children = node.children || [];
+    // 过滤 Firefox 书签分隔符 (type === 'separator')，避免渲染成假文件夹
+    const children = (node.children || []).filter((bm) => bm.type !== 'separator');
     if (!children.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'padding:20px;color:var(--theme-subtext);text-align:center';
@@ -332,15 +356,20 @@ export class SidebarController {
   async handleCtxDel(): Promise<void> {
     const data = this.ctx.state.ctxData;
     if (!data) return;
-    if (data.type === 'history') {
-      await historyDeleteUrl(data.url);
-      await this.loadHistoryContent();
-    } else if (data.type === 'bookmark' && data.id) {
-      await bookmarksRemove(data.id);
-      const targetParent = data.parentId || (await this.resolveBookmarkRootId());
-      if (targetParent) await this.loadBookmarksContent(targetParent);
+    try {
+      if (data.type === 'history') {
+        await historyDeleteUrl(data.url);
+        await this.loadHistoryContent();
+      } else if (data.type === 'bookmark' && data.id) {
+        await bookmarksRemove(data.id);
+        const targetParent = data.parentId || (await this.resolveBookmarkRootId());
+        if (targetParent) await this.loadBookmarksContent(targetParent);
+      }
+      showToast('已删除', 'info');
+    } catch {
+      showToast('删除失败，请重试', 'error');
+    } finally {
+      document.getElementById('sidebar-ctx-menu')?.classList.remove('active');
     }
-    document.getElementById('sidebar-ctx-menu')?.classList.remove('active');
-    showToast('已删除', 'info');
   }
 }

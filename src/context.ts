@@ -22,7 +22,7 @@ export interface AppState {
 export interface AppContext {
   data: NueTabData;
   state: AppState;
-  save(): Promise<void>;
+  save(options?: { replace?: boolean }): Promise<void>;
   getIconUrl(pageUrl: string): string | null;
   openLink(url: string): void;
   renderLayout(): void;

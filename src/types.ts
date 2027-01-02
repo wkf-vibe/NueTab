@@ -97,6 +97,7 @@ export interface BookmarkNode {
   parentId?: string;
   title: string;
   url?: string;
+  type?: 'bookmark' | 'folder' | 'separator';
   children?: BookmarkNode[];
 }
 

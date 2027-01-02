@@ -6,7 +6,7 @@ import {
   storageRemove,
   storageSet,
 } from './browser';
-import { sanitizeSvg, uid } from './sanitize';
+import { isSafeCssColorValue, isSafeHttpUrl, isSafeLinkUrl, sanitizeSvg, uid } from './sanitize';
 import type {
   BgFit,
   BgType,
@@ -167,7 +167,11 @@ export function normalizeData(raw: unknown): NueTabData | null {
     gridPadding: asFiniteNumber(rs.gridPadding, def.gridPadding),
     pagePadH: asFiniteNumber(rs.pagePadH, def.pagePadH),
     bgType: asEnum(rs.bgType, VALID_BG_TYPES, def.bgType),
-    bgValue: typeof rs.bgValue === 'string' ? rs.bgValue : def.bgValue,
+    bgValue:
+      typeof rs.bgValue === 'string' &&
+      (asEnum(rs.bgType, VALID_BG_TYPES, def.bgType) !== 'color' || isSafeCssColorValue(rs.bgValue))
+        ? rs.bgValue
+        : def.bgValue,
     bgFit: asEnum(rs.bgFit, VALID_BG_FITS, def.bgFit),
     navMode: asEnum(rs.navMode, VALID_NAV_MODES, def.navMode),
     headerAlign: asEnum(rs.headerAlign, VALID_HEADER_ALIGNS, def.headerAlign),
@@ -177,10 +181,10 @@ export function normalizeData(raw: unknown): NueTabData | null {
     searchSuggestions: typeof rs.searchSuggestions === 'boolean' ? rs.searchSuggestions : def.searchSuggestions,
     showWeather: typeof rs.showWeather === 'boolean' ? rs.showWeather : def.showWeather,
     iconSource: typeof rs.iconSource === 'string' ? rs.iconSource : def.iconSource,
-    timeColor: typeof rs.timeColor === 'string' ? rs.timeColor : def.timeColor,
-    dateColor: typeof rs.dateColor === 'string' ? rs.dateColor : def.dateColor,
-    weatherColor: typeof rs.weatherColor === 'string' ? rs.weatherColor : def.weatherColor,
-    accentColor: typeof rs.accentColor === 'string' && rs.accentColor.trim() ? rs.accentColor : def.accentColor,
+    timeColor: isSafeCssColorValue(rs.timeColor) && rs.timeColor.trim() ? rs.timeColor : def.timeColor,
+    dateColor: isSafeCssColorValue(rs.dateColor) && rs.dateColor.trim() ? rs.dateColor : def.dateColor,
+    weatherColor: isSafeCssColorValue(rs.weatherColor) && rs.weatherColor.trim() ? rs.weatherColor : def.weatherColor,
+    accentColor: isSafeCssColorValue(rs.accentColor) && rs.accentColor.trim() ? rs.accentColor : def.accentColor,
     weather: {
       city: typeof rw.city === 'string' && rw.city.trim() ? rw.city : def.weather.city,
       lat: asFiniteNumber(rw.lat, def.weather.lat),
@@ -192,11 +196,18 @@ export function normalizeData(raw: unknown): NueTabData | null {
 
   const rawEngines = Array.isArray(input.engines) ? input.engines : DEFAULT_DATA.engines;
   let engines: Engine[] = rawEngines
-    .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && typeof (e as Record<string, unknown>).url === 'string' && (e as Record<string, unknown>).url && typeof (e as Record<string, unknown>).name === 'string'))
+    .filter((e): e is Record<string, unknown> =>
+      Boolean(
+        e &&
+          typeof e === 'object' &&
+          isSafeHttpUrl((e as Record<string, unknown>).url) &&
+          typeof (e as Record<string, unknown>).name === 'string'
+      )
+    )
     .map((e, i) => ({
       id: typeof e.id === 'string' && e.id ? e.id : `eng${uid()}${i}`,
       name: String(e.name),
-      url: String(e.url),
+      url: String(e.url).trim(),
       icon: cleanIcon(e.icon),
     }));
   if (!engines.length) engines = JSON.parse(JSON.stringify(DEFAULT_DATA.engines)) as Engine[];
@@ -213,9 +224,11 @@ export function normalizeData(raw: unknown): NueTabData | null {
 
   const rawShortcuts = Array.isArray(input.shortcuts) ? input.shortcuts : [];
   const shortcuts: Shortcut[] = rawShortcuts
-    .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && typeof (s as Record<string, unknown>).url === 'string' && (s as Record<string, unknown>).url))
+    .filter((s): s is Record<string, unknown> =>
+      Boolean(s && typeof s === 'object' && isSafeLinkUrl((s as Record<string, unknown>).url))
+    )
     .map((s, i) => {
-      const url = String(s.url);
+      const url = String(s.url).trim();
       let loc = asEnum(s.loc, VALID_LOCS, 'main');
       if (url === 'ext://history' || url === 'ext://bookmarks') loc = 'main';
       const cat = typeof s.cat === 'string' && categories.some((c) => c.id === s.cat) ? s.cat : categories[0].id;
@@ -384,16 +397,38 @@ export class StorageRepository {
     });
   }
 
-  async save(data: NueTabData): Promise<NueTabData> {
+  async save(data: NueTabData, options?: { replace?: boolean }): Promise<{ data: NueTabData; resetAborted: boolean }> {
     return this.withLock(async () => {
+      let stored: NueTabData | null = null;
+      if (hasExtensionStorage()) {
+        const res = await storageGet<{ nuetab_ult_data?: string | NueTabData }>([STORAGE_KEY]);
+        if (res[STORAGE_KEY]) {
+          try {
+            const parsed =
+              typeof res[STORAGE_KEY] === 'string' ? JSON.parse(res[STORAGE_KEY] as string) : res[STORAGE_KEY];
+            stored = normalizeData(parsed);
+          } catch {
+            stored = null;
+          }
+        }
+      } else {
+        stored = this.readLegacyLocalStorage();
+      }
+
+      // 防止已打开的旧标签页在其它标签页执行「完全重置」后复活旧配置
+      if (!options?.replace && stored && (stored._resetAt || 0) > (data._resetAt || 0)) {
+        return { data: stored, resetAborted: true };
+      }
+
       const next: NueTabData = JSON.parse(JSON.stringify(data));
-      next._savedAt = Math.max(Date.now(), (next._savedAt || 0) + 1);
+      const prevTs = Math.max(next._savedAt || 0, stored?._savedAt || 0);
+      next._savedAt = Math.max(Date.now(), prevTs + 1);
       if (hasExtensionStorage()) {
         await storageSet({ [STORAGE_KEY]: JSON.stringify(next) });
       } else {
         this.writeFallbackLocalStorage(next);
       }
-      return next;
+      return { data: next, resetAborted: false };
     });
   }
 

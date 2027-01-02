@@ -8,6 +8,20 @@ function getExtApi() {
   return g.browser ?? g.chrome ?? null;
 }
 
+function chromeCallbackPromise<T>(invoke: (cb: (result: T) => void) => void, fallback?: T): Promise<T> {
+  const api = getExtApi();
+  return new Promise((resolve, reject) => {
+    invoke((res: T) => {
+      const err = api?.runtime?.lastError;
+      if (err) {
+        reject(new Error(err.message || 'Extension API error'));
+        return;
+      }
+      resolve(res ?? (fallback as T));
+    });
+  });
+}
+
 export function hasExtensionStorage(): boolean {
   const api = getExtApi();
   return Boolean(api?.storage?.local);
@@ -16,13 +30,10 @@ export function hasExtensionStorage(): boolean {
 export function storageGet<T extends Record<string, unknown>>(keys: string[]): Promise<Partial<T>> {
   const api = getExtApi();
   if (!api?.storage?.local) return Promise.resolve({});
-  // Firefox browser.storage.local.get 返回 Promise；Chrome MV3 也支持 Promise，但兼容回调写法更稳妥
   if (g.browser?.storage?.local) {
     return g.browser.storage.local.get(keys) as Promise<Partial<T>>;
   }
-  return new Promise((resolve) => {
-    api.storage.local.get(keys, (res: Partial<T>) => resolve(res || {}));
-  });
+  return chromeCallbackPromise<Partial<T>>((cb) => api.storage.local.get(keys, cb), {});
 }
 
 export function storageSet(items: Record<string, unknown>): Promise<void> {
@@ -31,9 +42,7 @@ export function storageSet(items: Record<string, unknown>): Promise<void> {
   if (g.browser?.storage?.local) {
     return g.browser.storage.local.set(items) as Promise<void>;
   }
-  return new Promise((resolve) => {
-    api.storage.local.set(items, () => resolve());
-  });
+  return chromeCallbackPromise<void>((cb) => api.storage.local.set(items, () => cb(undefined)));
 }
 
 export function storageRemove(keys: string | string[]): Promise<void> {
@@ -42,9 +51,7 @@ export function storageRemove(keys: string | string[]): Promise<void> {
   if (g.browser?.storage?.local) {
     return g.browser.storage.local.remove(keys) as Promise<void>;
   }
-  return new Promise((resolve) => {
-    api.storage.local.remove(keys, () => resolve());
-  });
+  return chromeCallbackPromise<void>((cb) => api.storage.local.remove(keys, () => cb(undefined)));
 }
 
 export function onStorageChanged(
@@ -65,7 +72,6 @@ export function runtimeSendMessage<T = unknown>(message: unknown): Promise<T | n
     }
     return new Promise((resolve) => {
       api.runtime.sendMessage(message, (res: T) => {
-        // 消费 chrome.runtime.lastError 避免控制台未捕获报错
         void api.runtime.lastError;
         resolve(res ?? null);
       });
@@ -99,11 +105,10 @@ export function tabsQueryActive(): Promise<Array<{ id?: number; url?: string; ti
   if (g.browser?.tabs?.query) {
     return g.browser.tabs.query({ active: true, currentWindow: true });
   }
-  return new Promise((resolve) => {
-    api.tabs.query({ active: true, currentWindow: true }, (tabs: Array<{ id?: number; url?: string; title?: string }>) =>
-      resolve(tabs || [])
-    );
-  });
+  return chromeCallbackPromise<Array<{ id?: number; url?: string; title?: string }>>(
+    (cb) => api.tabs.query({ active: true, currentWindow: true }, cb),
+    []
+  );
 }
 
 export function tabsCreate(url: string): Promise<void> {
@@ -112,9 +117,7 @@ export function tabsCreate(url: string): Promise<void> {
   if (g.browser?.tabs?.create) {
     return g.browser.tabs.create({ url }).then(() => undefined);
   }
-  return new Promise((resolve) => {
-    api.tabs.create({ url }, () => resolve());
-  });
+  return chromeCallbackPromise<void>((cb) => api.tabs.create({ url }, () => cb(undefined)));
 }
 
 export function hasBookmarksApi(): boolean {
@@ -128,9 +131,7 @@ export function bookmarksGetTree(): Promise<BookmarkNode[]> {
   if (g.browser?.bookmarks?.getTree) {
     return g.browser.bookmarks.getTree();
   }
-  return new Promise((resolve) => {
-    api.bookmarks.getTree((nodes: BookmarkNode[]) => resolve(nodes || []));
-  });
+  return chromeCallbackPromise<BookmarkNode[]>((cb) => api.bookmarks.getTree(cb), []);
 }
 
 export function bookmarksGetSubTree(id: string): Promise<BookmarkNode[]> {
@@ -139,9 +140,7 @@ export function bookmarksGetSubTree(id: string): Promise<BookmarkNode[]> {
   if (g.browser?.bookmarks?.getSubTree) {
     return g.browser.bookmarks.getSubTree(id);
   }
-  return new Promise((resolve) => {
-    api.bookmarks.getSubTree(id, (nodes: BookmarkNode[]) => resolve(nodes || []));
-  });
+  return chromeCallbackPromise<BookmarkNode[]>((cb) => api.bookmarks.getSubTree(id, cb), []);
 }
 
 export function bookmarksRemove(id: string): Promise<void> {
@@ -150,9 +149,7 @@ export function bookmarksRemove(id: string): Promise<void> {
   if (g.browser?.bookmarks?.remove) {
     return g.browser.bookmarks.remove(id);
   }
-  return new Promise((resolve) => {
-    api.bookmarks.remove(id, () => resolve());
-  });
+  return chromeCallbackPromise<void>((cb) => api.bookmarks.remove(id, () => cb(undefined)));
 }
 
 export function hasHistoryApi(): boolean {
@@ -166,9 +163,7 @@ export function historySearch(maxResults = 100): Promise<HistoryItem[]> {
   if (g.browser?.history?.search) {
     return g.browser.history.search({ text: '', maxResults });
   }
-  return new Promise((resolve) => {
-    api.history.search({ text: '', maxResults }, (items: HistoryItem[]) => resolve(items || []));
-  });
+  return chromeCallbackPromise<HistoryItem[]>((cb) => api.history.search({ text: '', maxResults }, cb), []);
 }
 
 export function historyDeleteUrl(url: string): Promise<void> {
@@ -177,7 +172,5 @@ export function historyDeleteUrl(url: string): Promise<void> {
   if (g.browser?.history?.deleteUrl) {
     return g.browser.history.deleteUrl({ url });
   }
-  return new Promise((resolve) => {
-    api.history.deleteUrl({ url }, () => resolve());
-  });
+  return chromeCallbackPromise<void>((cb) => api.history.deleteUrl({ url }, () => cb(undefined)));
 }

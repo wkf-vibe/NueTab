@@ -13,6 +13,7 @@ export class AssetManager {
   private db: IDBDatabase | null = null;
   private ready: Promise<void>;
   private objectUrls = new Map<string, string>();
+  private inFlight = new Map<string, Promise<string | null>>();
 
   constructor() {
     this.ready = this.init();
@@ -79,13 +80,30 @@ export class AssetManager {
     if (url.startsWith(IDB_PREFIX)) {
       const cached = this.objectUrls.get(url);
       if (cached) return cached;
-      const blob = await this.getBlob(url);
-      if (!blob) return null;
-      const objUrl = URL.createObjectURL(blob);
-      this.objectUrls.set(url, objUrl);
-      return objUrl;
+      const pending = this.inFlight.get(url);
+      if (pending) return pending;
+
+      const task = this.getBlob(url)
+        .then((blob) => {
+          if (!blob) return null;
+          const existing = this.objectUrls.get(url);
+          if (existing) return existing;
+          const objUrl = URL.createObjectURL(blob);
+          this.objectUrls.set(url, objUrl);
+          return objUrl;
+        })
+        .finally(() => {
+          this.inFlight.delete(url);
+        });
+      this.inFlight.set(url, task);
+      return task;
     }
     return isSafeImageUrl(url) ? url : null;
+  }
+
+  revokeCache(): void {
+    this.objectUrls.forEach((objUrl) => URL.revokeObjectURL(objUrl));
+    this.objectUrls.clear();
   }
 
   loadImg(imgEl: HTMLImageElement | null, url: string | null, letterEl?: HTMLElement | null): void {

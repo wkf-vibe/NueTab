@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, isSafeImageUrl, isSafeLinkUrl, isSafeSvgAttr, sanitizeSvg } from '../src/sanitize';
+import {
+  escapeHtml,
+  isSafeCssColorValue,
+  isSafeHttpUrl,
+  isSafeImageUrl,
+  isSafeLinkUrl,
+  isSafeSvgAttr,
+  sanitizeSvg,
+} from '../src/sanitize';
 
 test('escapeHtml escapes HTML special characters including quotes', () => {
   assert.equal(escapeHtml('<script>"alert(\'x\')&"</script>'), '&lt;script&gt;&quot;alert(&#39;x&#39;)&amp;&quot;&lt;/script&gt;');
@@ -37,4 +45,14 @@ test('isSafeLinkUrl allows http, https, and ext:// only', () => {
   assert.equal(isSafeLinkUrl('https://github.com'), true);
   assert.equal(isSafeLinkUrl('ext://bookmarks'), true);
   assert.equal(isSafeLinkUrl('javascript:void(0)'), false);
+  assert.equal(isSafeHttpUrl('https://github.com'), true);
+  assert.equal(isSafeHttpUrl('ext://bookmarks'), false);
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+});
+
+test('isSafeCssColorValue blocks url(), expression(), and CSS delimiters', () => {
+  assert.equal(isSafeCssColorValue('#00f2ea'), true);
+  assert.equal(isSafeCssColorValue('linear-gradient(to bottom, #fff, #ccc)'), true);
+  assert.equal(isSafeCssColorValue('url(https://evil.test/x.png)'), false);
+  assert.equal(isSafeCssColorValue('#fff; background: url(https://evil.test)'), false);
 });

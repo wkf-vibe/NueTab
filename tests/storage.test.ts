@@ -73,3 +73,28 @@ test('addShortcutToData maps missing category to existing category and deduplica
   assert.ok(second);
   assert.equal(second.duplicate, true);
 });
+
+test('normalizeData strips unsafe URLs and CSS injection in color settings', () => {
+  const res = normalizeData({
+    settings: {
+      bgType: 'color',
+      bgValue: 'url(https://evil.test/leak.png)',
+      timeColor: '#fff; background: url(https://evil.test)',
+    },
+    engines: [
+      { id: 'bad', name: 'Bad', url: 'javascript:alert(1)', icon: '' },
+      { id: 'ok', name: 'Duck', url: 'https://duckduckgo.com/?q=%s', icon: '' },
+    ],
+    shortcuts: [
+      { name: 'XSS', url: 'javascript:alert(1)', loc: 'main' },
+      { name: 'Good', url: 'https://mozilla.org', loc: 'main' },
+    ],
+  });
+  assert.ok(res);
+  assert.equal(res.settings.bgValue, '');
+  assert.equal(res.settings.timeColor, 'linear-gradient(to bottom, #fff, #ccc)');
+  assert.equal(res.engines.length, 1);
+  assert.equal(res.engines[0].id, 'ok');
+  assert.equal(res.shortcuts.length, 1);
+  assert.equal(res.shortcuts[0].url, 'https://mozilla.org');
+});

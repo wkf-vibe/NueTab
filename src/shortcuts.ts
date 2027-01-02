@@ -67,6 +67,8 @@ export class ShortcutsController {
 
         el.addEventListener('dragend', (e) => {
           e.stopPropagation();
+          this.ctx.state.dragSrc = null;
+          this.ctx.state.dragType = null;
           el.classList.remove('dragging');
           document.getElementById('trash-zone')?.classList.remove('active');
           document.getElementById('trash-zone')?.classList.remove('hover');
@@ -78,6 +80,8 @@ export class ShortcutsController {
           e.stopPropagation();
           if (this.ctx.state.dragType !== 'item') return;
           const srcEl = this.ctx.state.dragSrc;
+          this.ctx.state.dragSrc = null;
+          this.ctx.state.dragType = null;
           const target = (e.target as HTMLElement).closest<HTMLElement>('.shortcut-item');
           if (srcEl instanceof HTMLElement && target && target !== srcEl && srcEl.dataset.id && target.dataset.id) {
             this.reorder(srcEl.dataset.id, target.dataset.id);
@@ -153,6 +157,13 @@ export class ShortcutsController {
         this.ctx.state.dragSrc = idx;
       });
 
+      btn.addEventListener('dragend', (e) => {
+        e.stopPropagation();
+        this.ctx.state.dragSrc = null;
+        this.ctx.state.dragType = null;
+        btn.classList.remove('drag-over');
+      });
+
       btn.addEventListener('dragover', (e) => {
         e.preventDefault();
         btn.classList.add('drag-over');
@@ -164,8 +175,12 @@ export class ShortcutsController {
         e.stopPropagation();
         e.preventDefault();
         btn.classList.remove('drag-over');
-        if (this.ctx.state.dragType === 'cat' && typeof this.ctx.state.dragSrc === 'number') {
-          const fromIdx = this.ctx.state.dragSrc;
+        const dragType = this.ctx.state.dragType;
+        const dragSrc = this.ctx.state.dragSrc;
+        this.ctx.state.dragSrc = null;
+        this.ctx.state.dragType = null;
+        if (dragType === 'cat' && typeof dragSrc === 'number') {
+          const fromIdx = dragSrc;
           const toIdx = idx;
           if (fromIdx !== toIdx) {
             const [moved] = this.ctx.data.categories.splice(fromIdx, 1);
@@ -174,8 +189,8 @@ export class ShortcutsController {
             this.renderExtendedTabs();
             if (this.ctx.state.catFilter !== 'all') this.renderExtendedList();
           }
-        } else if (this.ctx.state.dragType === 'item' && this.ctx.state.dragSrc instanceof HTMLElement) {
-          const itemId = this.ctx.state.dragSrc.dataset.id;
+        } else if (dragType === 'item' && dragSrc instanceof HTMLElement) {
+          const itemId = dragSrc.dataset.id;
           if (itemId) this.moveItemToCategory(itemId, cat.id);
         }
       });
@@ -272,6 +287,8 @@ export class ShortcutsController {
 
       a.addEventListener('dragend', (e) => {
         e.stopPropagation();
+        this.ctx.state.dragSrc = null;
+        this.ctx.state.dragType = null;
         a.classList.remove('dragging');
         document.getElementById('trash-zone')?.classList.remove('active');
         document.getElementById('trash-zone')?.classList.remove('hover');
@@ -289,7 +306,10 @@ export class ShortcutsController {
     trash?.classList.remove('hover');
 
     const el = this.ctx.state.dragSrc;
-    if (el instanceof HTMLElement && el.dataset.id && this.ctx.state.dragType === 'item') {
+    const dragType = this.ctx.state.dragType;
+    this.ctx.state.dragSrc = null;
+    this.ctx.state.dragType = null;
+    if (el instanceof HTMLElement && el.dataset.id && dragType === 'item') {
       const ok = await showConfirm('确定删除此快捷方式吗？', { danger: true, confirmText: '删除' });
       if (!ok) return;
       const id = el.dataset.id;
