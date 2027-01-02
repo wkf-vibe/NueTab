@@ -22,17 +22,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
     })).then(() => {
-      // 广播给所有已打开的 NueTab 标签页，由页面合并进完整数据后确认消费
-      chrome.tabs.query({ url: chrome.runtime.getURL('nuetab.html') }, (tabs) => {
-        tabs.forEach(tab => {
-          const p = chrome.tabs.sendMessage(tab.id, {
-            action: 'addShortcut',
-            shortcut: message.shortcut,
-            location: message.location
-          });
-          if (p && p.catch) p.catch(() => {});
-        });
-      });
+      // 已打开的 NueTab 扩展页通过 chrome.storage.onChanged 自动实时合并 nuetab_pending_shortcuts
       sendResponse({ success: true });
     });
     return true;

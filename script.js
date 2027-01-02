@@ -358,6 +358,7 @@ class NueTab {
             if (reconciled) {
                 this.renderShortcuts();
                 this.renderExtendedTabs();
+                this.bindSearchEvents();
                 this.applyTheme();
             }
         });
@@ -399,6 +400,25 @@ class NueTab {
                         if (storedTs === 0) needSave = true;
                     } else if (this._hasLocalData && localTs > storedTs) {
                         needBackup = true;
+                    } else if (this._hasLocalData && storedTs === 0 && localTs === 0) {
+                        // 双方都是旧版无时间戳数据：合并备份中独有的分类、引擎和快捷方式，并补写时间戳
+                        stored.categories.forEach(c => {
+                            if (!this.data.categories.some(x => x.id === c.id)) {
+                                this.data.categories.push(c);
+                                dataChanged = true;
+                            }
+                        });
+                        stored.engines.forEach(e => {
+                            if (!this.data.engines.some(x => x.id === e.id)) {
+                                this.data.engines.push(e);
+                                dataChanged = true;
+                            }
+                        });
+                        stored.shortcuts.forEach(s => {
+                            const res = this.addIncomingShortcut(s);
+                            if (res && !res.duplicate) dataChanged = true;
+                        });
+                        needSave = true;
                     }
                 } else if (this._hasLocalData) {
                     needSave = true;
@@ -1127,14 +1147,17 @@ class NueTab {
             const data = await res.json();
             return (Array.isArray(data) && Array.isArray(data[1])) ? data[1] : [];
         }
-        const res = await fetch(`https://www.baidu.com/sugrec?prod=pc&wd=${q}&cb=callback`, {
-            headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01' }
-        });
-        const text = await res.text();
-        const m = text.match(/callback\((\{[\s\S]*\})\)/);
-        if (!m) return [];
-        const data = JSON.parse(m[1]);
-        return (data.g && Array.isArray(data.g)) ? data.g.map(item => item.q) : [];
+        if (engineId === 'baidu') {
+            const res = await fetch(`https://www.baidu.com/sugrec?prod=pc&wd=${q}&cb=callback`, {
+                headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01' }
+            });
+            const text = await res.text();
+            const m = text.match(/callback\((\{[\s\S]*\})\)/);
+            if (!m) return [];
+            const data = JSON.parse(m[1]);
+            return (data.g && Array.isArray(data.g)) ? data.g.map(item => item.q) : [];
+        }
+        return [];
     }
     sugg(d) {
         const b = document.getElementById('suggestions-box'); if(!b) return; b.innerHTML = '';
@@ -1309,6 +1332,18 @@ class NueTab {
 }
 
 window.app = new NueTab();
+
+// 监听 chrome.storage.local 中 pending 队列变化，实时同步 popup 添加的快捷方式
+if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === 'local' && changes.nuetab_pending_shortcuts) {
+      const next = changes.nuetab_pending_shortcuts.newValue;
+      if (Array.isArray(next) && next.length) {
+        window.app.syncFromStorage();
+      }
+    }
+  });
+}
 
 // 监听来自 background 的消息
 if (typeof chrome !== 'undefined' && chrome.runtime) {
