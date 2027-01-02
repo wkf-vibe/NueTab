@@ -38,20 +38,5 @@ onRuntimeMessage((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message.action === 'ackPendingShortcuts' && Array.isArray(message.urls)) {
-    const ackSet = new Set(message.urls.filter((u): u is string => typeof u === 'string'));
-    withSharedStorageLock(async () => {
-      const res = await storageGet<{ nuetab_pending_shortcuts?: IncomingShortcut[] }>([PENDING_SHORTCUTS_KEY]);
-      const pending = Array.isArray(res[PENDING_SHORTCUTS_KEY]) ? res[PENDING_SHORTCUTS_KEY]! : [];
-      const remaining = pending.filter((s) => s && !ackSet.has(s.url));
-      if (remaining.length !== pending.length) {
-        await storageSet({ [PENDING_SHORTCUTS_KEY]: remaining });
-      }
-    })
-      .then(() => sendResponse({ success: true }))
-      .catch((err) => sendResponse({ success: false, message: String(err) }));
-    return true;
-  }
-
   return false;
 });

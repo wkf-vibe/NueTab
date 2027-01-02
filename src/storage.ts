@@ -1,7 +1,6 @@
 import {
   hasExtensionStorage,
   onStorageChanged,
-  runtimeSendMessage,
   storageGet,
   storageRemove,
   storageSet,
@@ -390,7 +389,9 @@ export class StorageRepository {
       }
 
       if (ackUrls.length) {
-        await runtimeSendMessage({ action: 'ackPendingShortcuts', urls: ackUrls });
+        const ackSet = new Set(ackUrls);
+        const remaining = pending.filter((s) => s && !ackSet.has(s.url));
+        await storageSet({ [PENDING_SHORTCUTS_KEY]: remaining });
       }
 
       return { data, migrated };
