@@ -55,22 +55,34 @@ export function isSafeSvgAttr(name: string, value: string): boolean {
   return ALLOWED_SVG_ATTRS.has(name.toLowerCase()) && !UNSAFE_ATTR_VALUE_RE.test(value);
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function ensureSvgXmlns(svg: string): string {
+  const trimmed = svg.trim();
+  if (/^<svg\b[^>]*\bxmlns\s*=/i.test(trimmed)) return trimmed;
+  return trimmed.replace(/^<svg\b/i, `<svg xmlns="${SVG_NS}"`);
+}
+
 export function sanitizeSvg(svg: unknown): string {
   if (typeof svg !== 'string' || !svg.trim().startsWith('<svg')) return '';
+  const prepared = ensureSvgXmlns(svg);
   if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
     // 非浏览器环境（如纯 Node 单测）基础回退：移除 script/on* 与危险属性值
-    if (/<script/i.test(svg) || /\son\w+\s*=/i.test(svg) || UNSAFE_ATTR_VALUE_RE.test(svg)) {
+    if (/<script/i.test(prepared) || /\son\w+\s*=/i.test(prepared) || UNSAFE_ATTR_VALUE_RE.test(prepared)) {
       return '';
     }
-    return svg.trim();
+    return prepared;
   }
-  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const doc = new DOMParser().parseFromString(prepared, 'image/svg+xml');
   const root = doc.documentElement;
   if (!root || root.nodeName.toLowerCase() !== 'svg') return '';
 
   Array.from(root.attributes).forEach((a) => {
     if (!isSafeSvgAttr(a.name, a.value)) root.removeAttribute(a.name);
   });
+  if (!root.getAttribute('xmlns')) {
+    root.setAttribute('xmlns', SVG_NS);
+  }
 
   const clean = (node: Element) => {
     Array.from(node.children).forEach((child) => {
@@ -89,7 +101,8 @@ export function sanitizeSvg(svg: unknown): string {
 }
 
 /**
- * 将清洗后的 SVG 以 DOM 节点方式挂载到容器，并通过 DOM style 属性设置颜色和尺寸，避免 HTML 字符串拼接注入。
+ * 将清洗后的 SVG 以真正的 SVG 命名空间 DOM 节点挂载到容器，
+ * 并通过 DOM style 属性设置颜色和尺寸，避免 HTML 字符串拼接注入及 XML 节点无 .style 崩溃。
  */
 export function mountSanitizedSvg(
   container: HTMLElement,
@@ -101,15 +114,34 @@ export function mountSanitizedSvg(
   const doc = new DOMParser().parseFromString(clean, 'image/svg+xml');
   const root = doc.documentElement;
   if (!root || root.nodeName.toLowerCase() !== 'svg') return null;
-  const imported = document.importNode(root, true) as unknown as SVGSVGElement;
-  if (opts?.sizePercent) {
-    imported.style.width = `${opts.sizePercent}%`;
-    imported.style.height = `${opts.sizePercent}%`;
+
+  const cloneAsSvgElement = (src: Element): SVGElement => {
+    const el = document.createElementNS(SVG_NS, src.localName || src.nodeName.toLowerCase());
+    Array.from(src.attributes).forEach((a) => {
+      if (a.name.toLowerCase() === 'xmlns') return;
+      if (isSafeSvgAttr(a.name, a.value)) {
+        el.setAttribute(a.name, a.value);
+      }
+    });
+    Array.from(src.children).forEach((child) => {
+      if (ALLOWED_SVG_TAGS.has(child.nodeName.toLowerCase())) {
+        el.appendChild(cloneAsSvgElement(child));
+      }
+    });
+    return el;
+  };
+
+  const svgEl = cloneAsSvgElement(root) as SVGSVGElement;
+  if (svgEl.style) {
+    if (opts?.sizePercent) {
+      svgEl.style.width = `${opts.sizePercent}%`;
+      svgEl.style.height = `${opts.sizePercent}%`;
+    }
+    if (opts?.fill) svgEl.style.fill = opts.fill;
+    if (opts?.stroke) svgEl.style.stroke = opts.stroke;
   }
-  if (opts?.fill) imported.style.fill = opts.fill;
-  if (opts?.stroke) imported.style.stroke = opts.stroke;
-  container.appendChild(imported);
-  return imported;
+  container.appendChild(svgEl);
+  return svgEl;
 }
 
 export function isSafeImageUrl(url: unknown): url is string {
